@@ -125,7 +125,7 @@ function createSphere(segments = 64) {
     };
 }
 
-function createTorus(segments = 64, innerRadius = 0.25) {
+function createTorus(innerRadius = 0.25, segments = 64) {
     const positions = [], normals = [], tangents = [], texCoords = [], indices = [];
 
     for (let ring = 0; ring <= segments; ring++) {

@@ -163,7 +163,9 @@ function createMesh({ positions, normals, tangents, texCoords, indices }) {
   return { vao, count: indices.length };
 }
 
-const cubeMesh = createMesh(createPyramid());
+const pyramidMesh = createMesh(createPyramid());
+const canyonMesh = createMesh(createCube());
+const rockMesh = createMesh(createSphere());
 
 function loadTexture(url) {
   const texture = gl.createTexture();
@@ -182,17 +184,24 @@ function loadTexture(url) {
   return texture;
 }
 
-const brickTexture = loadTexture("sandBrick.jpg");
+const sandBrickTexture = loadTexture("sandBrick.jpg");
+const canyonTexture = loadTexture("canyonStone.avif");
 
 const BUMP_MAPPING = 0, NORMAL_MAPPING = 1;
 const objects = [
-  { mesh: cubeMesh, texture: brickTexture, mapping: BUMP_MAPPING, offset: [0, 0, 0] }
+  { name: "pyramid1", mesh: pyramidMesh, texture: sandBrickTexture, mapping: BUMP_MAPPING, offset: [-1.5, -1.5, 0] },
+  { name: "pyramid2", mesh: pyramidMesh, texture: sandBrickTexture, mapping: BUMP_MAPPING, offset: [1.5, -1.5, 0] },
+  { name: "canyon1", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-3.75, 0, 0] },
+  { name: "canyon2", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [3.75, 0, 0] },
+  { name: "rock1", mesh: rockMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [0, -1, 0] },
+  { name: "rock2", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [0, -1.5, 0] },
+  { name: "ground", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [0, -3, 0] }
 ];
 
 gl.enable(gl.DEPTH_TEST);
 gl.clearColor(0, 0, 0, 1);
 const projection = perspective(Math.PI / 4, canvas.width / canvas.height, 0.1, 100);
-const lightWorld = [3, 4, 5];
+let lightWorld = [0, 2, 0];
 
 // Interactive controls
 let dragRotX = 0, dragRotY = -0.5;      // mouse drag
@@ -244,16 +253,28 @@ function render(time) {
   lastTime = t;
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
+  lightWorld = [Math.sin(timeAngle/230) * 3, Math.cos(timeAngle/230) * 2, 0];
   const view = translate(camX, camY, camZ);
   gl.uniformMatrix4fv(uProjection, false, projection);
   gl.uniform3fv(uLightPos, transformPoint(view, lightWorld));
 
   const axisRotation = ROTATE[axisSelect.value](sliderAngle * Math.PI / 180 + spinAngle);
-  const rotation = multiply(multiply(rotateY(dragRotY), rotateX(dragRotX)), axisRotation);
+  // const rotation = multiply(multiply(rotateY(dragRotY), rotateX(dragRotX)), axisRotation);
+  const rotation = multiply(multiply(rotateY(0), rotateX(0)), axisRotation);
 
   gl.activeTexture(gl.TEXTURE0);
-  for (const { mesh, texture, mapping, offset } of objects) {
-    gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), rotation)));
+  for (const { name, mesh, texture, mapping, offset } of objects) {
+    if(name === "canyon1" || name === "canyon2") {
+      gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(1, 4, 2)))));
+    } else if(name === "rock1") {
+      gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(0.5, 0.5, 0.5)))));
+    } else if(name === "rock2") {
+      gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(0.5, 0.5, 0.5)))));
+    } else if(name === "ground") {
+      gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(5, 1, 5)))));
+    } else {
+      gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), rotation)));
+    }
     gl.uniform1i(uMapping, mapping);
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.bindVertexArray(mesh.vao);
