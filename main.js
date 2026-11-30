@@ -38,6 +38,8 @@ in vec2 vTexCoord;
 uniform vec3 uLightPos;
 uniform sampler2D uTexture;
 uniform int uMapping;  // 0 = bump mapping, 1 = normal mapping
+uniform int uIsSun;    // 1 = emissive sun sphere, 0 = standard lit object
+uniform float uLightIntensity;
 
 out vec4 fragColor;
 
@@ -73,10 +75,17 @@ void main() {
     n = normalize(texture(uTexture, vTexCoord).rgb * 2.0 - 1.0);
     baseColor = vec3(0.85, 0.65, 0.3);
   }
+  if (uIsSun == 1) {
+    vec3 sunTex = texture(uTexture, vTexCoord).rgb;
+    // Emissive glow so the sun is bright all around and never self-shadows
+    fragColor = vec4(sunTex * vec3(1.4, 1.15, 0.8) + vec3(0.4, 0.25, 0.05), 1.0);
+    return;
+  }
 
-  vec3 Ka = 0.2 * baseColor;
-  vec3 Kd = 0.8 * baseColor;
-  vec3 Ks = vec3(0.5);
+  vec3 lightcolor = vec3(1.0, 1.0, 1.0) * uLightIntensity;
+  vec3 Ka = (0.1 + 0.1 * uLightIntensity) * baseColor;
+  vec3 Kd = 0.8 * baseColor * lightcolor;
+  vec3 Ks = vec3(0.5) * lightcolor;
   float shininess = 32.0;
 
   N = normalize(TBN * n);
@@ -134,6 +143,8 @@ function updateProgram() {
     uProjection = gl.getUniformLocation(program, "uProjection");
     uLightPos = gl.getUniformLocation(program, "uLightPos");
     uMapping = gl.getUniformLocation(program, "uMapping");
+    uIsSun = gl.getUniformLocation(program, "uIsSun");
+    uLightIntensity = gl.getUniformLocation(program, "uLightIntensity");
     gl.uniform1i(gl.getUniformLocation(program, "uTexture"), 0);
     shaderError.textContent = "";
   } catch (e) {
@@ -166,11 +177,12 @@ function createMesh({ positions, normals, tangents, texCoords, indices }) {
 const pyramidMesh = createMesh(createPyramid());
 const canyonMesh = createMesh(createCube());
 const rockMesh = createMesh(createSphere());
+const sunMesh = createMesh(createSphere());
 
-function loadTexture(url) {
+function loadTexture(url, color = [128, 128, 255, 255]) {
   const texture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, texture);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128, 128, 255, 255]));
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(color));
 
   const image = new Image();
   image.onload = () => {
@@ -186,6 +198,7 @@ function loadTexture(url) {
 
 const sandBrickTexture = loadTexture("sandBrick.jpg");
 const canyonTexture = loadTexture("canyonStone.avif");
+const sunTexture = loadTexture("sun.jpg", [255, 255, 255, 255]);
 
 const BUMP_MAPPING = 0, NORMAL_MAPPING = 1;
 const objects = [
@@ -193,9 +206,18 @@ const objects = [
   { name: "pyramid2", mesh: pyramidMesh, texture: sandBrickTexture, mapping: BUMP_MAPPING, offset: [1.5, -1.5, 0] },
   { name: "canyon1", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-3.75, 0, 0] },
   { name: "canyon2", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [3.75, 0, 0] },
+  { name: "canyon3", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-4, 0, 0] },
+  { name: "canyon4", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [4, 0, 0] },
+  { name: "canyon5", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-4, -1, -0.25] },
+  { name: "canyon6", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [4, -1, -1] },
+  { name: "canyon7", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-3, -1, 1] },
+  { name: "canyon8", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [3, -1, 1] },
+  { name: "canyon9", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-3, 2, -1] },
+  { name: "canyon10", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [3, 2, -1] },
   { name: "rock1", mesh: rockMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [0, -1, 0] },
   { name: "rock2", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [0, -1.5, 0] },
-  { name: "ground", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [0, -3, 0] }
+  { name: "ground", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [0, -3, 0] },
+  { name: "sun", mesh: sunMesh, texture: sunTexture, mapping: BUMP_MAPPING, offset: [Math.sin(0) * 3, Math.cos(0) * 2, -5] },
 ];
 
 gl.enable(gl.DEPTH_TEST);
@@ -204,19 +226,25 @@ const projection = perspective(Math.PI / 4, canvas.width / canvas.height, 0.1, 1
 let lightWorld = [0, 2, 0];
 
 // Interactive controls
-let dragRotX = 0, dragRotY = -0.5;      // mouse drag
+let pitch = 0, yaw = -0.5;      // mouse drag
 let camX = 0, camY = 0, camZ = -7;      // arrow keys, w, s
 let sliderAngle = 0, timeAngle = 0;     // degrees
 let spinning = false, spinAngle = 0;    // Start/Stop button
 
-let mouseDown = false, lastX, lastY;
-canvas.addEventListener("mousedown", e => { mouseDown = true; lastX = e.clientX; lastY = e.clientY; });
-window.addEventListener("mouseup", () => mouseDown = false);
-window.addEventListener("mousemove", e => {
-  if (!mouseDown) return;
-  dragRotY += (e.clientX - lastX) * 0.01;
-  dragRotX += (e.clientY - lastY) * 0.01;
-  lastX = e.clientX; lastY = e.clientY;
+// let mouseDown = false, lastX, lastY;
+// canvas.addEventListener("mousedown", e => { mouseDown = true; lastX = e.clientX; lastY = e.clientY; });
+// window.addEventListener("mouseup", () => mouseDown = false);
+// window.addEventListener("mousemove", e => {
+//   if (!mouseDown) return;
+//   yaw += (e.clientX - lastX) * 0.01;
+//   pitch += (e.clientY - lastY) * 0.01;
+//   lastX = e.clientX; lastY = e.clientY;
+// });
+canvas.addEventListener("pointerdown", e => canvas.setPointerCapture(e.pointerId));
+canvas.addEventListener("pointermove", e => {
+  if (!canvas.hasPointerCapture(e.pointerId)) return;
+  yaw -= e.movementX * 0.01;
+  pitch = Math.min(1.4, Math.max(-0.2, pitch + e.movementY * 0.01));
 });
 
 document.addEventListener("keydown", e => {
@@ -244,6 +272,14 @@ document.getElementById("daySlider").addEventListener("input", e => {
   document.getElementById("daySliderValue").textContent = timeAngle;
 });
 document.getElementById("spinButton").addEventListener("click", () => spinning = !spinning);
+document.getElementById("resetButton").addEventListener("click", () => {
+  timeAngle = 0;
+  document.getElementById("daySlider").value = timeAngle;
+  document.getElementById("daySliderValue").textContent = timeAngle;
+  if (spinning == true) {
+    spinning = !spinning;
+  }
+});
 
 // Render loop
 let lastTime = 0;
@@ -253,25 +289,66 @@ function render(time) {
   lastTime = t;
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-  lightWorld = [Math.sin(timeAngle/230) * 3, Math.cos(timeAngle/230) * 2, 0];
-  const view = translate(camX, camY, camZ);
+  lightWorld = [Math.sin(timeAngle/230) * 4, Math.cos(timeAngle/230) * 2 - 1, -5];
+  // Normalize sun elevation: -1 (midnight) to +1 (noon)
+  const sunHeight = Math.max(-1, Math.min(1, lightWorld[1] / 2));
+
+  // Sky color palettes: Night -> Sunset -> Day
+  const nightSky  = [0.03, 0.05, 0.12];
+  const sunsetSky = [0.85, 0.42, 0.22];
+  const daySky    = [0.45, 0.72, 0.95];
+
+  let skyR, skyG, skyB;
+  if (sunHeight >= 0) {
+    // Blend Sunset (0) -> Day (+1)
+    const f = Math.pow(sunHeight, 0.6);
+    skyR = sunsetSky[0] + (daySky[0] - sunsetSky[0]) * f;
+    skyG = sunsetSky[1] + (daySky[1] - sunsetSky[1]) * f;
+    skyB = sunsetSky[2] + (daySky[2] - sunsetSky[2]) * f;
+  } else {
+    // Blend Night (-1) -> Sunset (0)
+    const f = Math.max(0, 1 + sunHeight * 1.5);
+    skyR = nightSky[0] + (sunsetSky[0] - nightSky[0]) * f;
+    skyG = nightSky[1] + (sunsetSky[1] - nightSky[1]) * f;
+    skyB = nightSky[2] + (sunsetSky[2] - nightSky[2]) * f;
+  }
+  gl.clearColor(skyR, skyG, skyB, 1.0);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  // Smoothly dim sunlight as the sun dips below the horizon
+  const intensity = Math.max(0.05, Math.min(1.0, (sunHeight + 0.2) / 0.5));
+  gl.uniform1f(uLightIntensity, intensity);
+
+  const cameraOrbit = multiply(rotateX(pitch), rotateY(-yaw-.5));
+  const view = multiply(translate(camX, camY, camZ), cameraOrbit);
   gl.uniformMatrix4fv(uProjection, false, projection);
   gl.uniform3fv(uLightPos, transformPoint(view, lightWorld));
 
-  const axisRotation = ROTATE[axisSelect.value](sliderAngle * Math.PI / 180 + spinAngle);
-  // const rotation = multiply(multiply(rotateY(dragRotY), rotateX(dragRotX)), axisRotation);
-  const rotation = multiply(multiply(rotateY(0), rotateX(0)), axisRotation);
+  // const axisRotation = ROTATE[axisSelect.value](sliderAngle * Math.PI / 180 + spinAngle);
+  // const rotation = multiply(multiply(rotateY(yaw), rotateX(pitch)), axisRotation);
+
+  // const rotation = multiply(multiply(rotateY(0), rotateX(0)), axisRotation);
+  const rotation = ROTATE[axisSelect.value](sliderAngle * Math.PI / 180 + spinAngle);
 
   gl.activeTexture(gl.TEXTURE0);
   for (const { name, mesh, texture, mapping, offset } of objects) {
+    gl.uniform1i(uIsSun, 0);
     if(name === "canyon1" || name === "canyon2") {
-      gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(1, 4, 2)))));
+      gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(1, 4, 5)))));
+    } else if(name === "canyon3" || name === "canyon4") {
+      gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(multiply(rotation, rotateY(0.2)), scale(1, 3, 2)))));
+    } else if(name === "canyon5" || name === "canyon6") {
+      gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(multiply(rotation, multiply(rotateY(-0.3), rotateX(0.25))), scale(1, 1, 2)))));
+    } else if(name === "canyon7" || name === "canyon8" || name === "canyon9" || name === "canyon10") {
+      gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(scale(0.5, 1, 3.5), multiply(rotation, rotateZ(0.75))))));
     } else if(name === "rock1") {
       gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(0.5, 0.5, 0.5)))));
     } else if(name === "rock2") {
       gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(0.5, 0.5, 0.5)))));
     } else if(name === "ground") {
       gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(5, 1, 5)))));
+    } else if(name === "sun") {
+      gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...lightWorld), multiply(rotation, scale(0.25, 0.25, 0.25)))));
+      gl.uniform1i(uIsSun, 1);
     } else {
       gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), rotation)));
     }
