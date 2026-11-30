@@ -131,7 +131,7 @@ const shaderError = document.getElementById("shaderError");
 vertEditor.value = VERTEX_SHADER;
 fragEditor.value = FRAGMENT_SHADER;
 
-let program, uModelView, uProjection, uLightPos, uMapping;
+let program, uModelView, uProjection, uLightPos, uMapping, uIsSun, uLightIntensity;
 
 function updateProgram() {
   try {
@@ -202,28 +202,29 @@ const sunTexture = loadTexture("sun.jpg", [255, 255, 255, 255]);
 
 const BUMP_MAPPING = 0, NORMAL_MAPPING = 1;
 const objects = [
-  { name: "pyramid1", mesh: pyramidMesh, texture: sandBrickTexture, mapping: BUMP_MAPPING, offset: [-1.5, -1.5, 0] },
-  { name: "pyramid2", mesh: pyramidMesh, texture: sandBrickTexture, mapping: BUMP_MAPPING, offset: [1.5, -1.5, 0] },
-  { name: "canyon1", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-3.75, 0, 0] },
-  { name: "canyon2", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [3.75, 0, 0] },
-  { name: "canyon3", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-4, 0, 0] },
-  { name: "canyon4", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [4, 0, 0] },
-  { name: "canyon5", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-4, -1, -0.25] },
-  { name: "canyon6", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [4, -1, -1] },
-  { name: "canyon7", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-3, -1, 1] },
-  { name: "canyon8", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [3, -1, 1] },
-  { name: "canyon9", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-3, 2, -1] },
-  { name: "canyon10", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [3, 2, -1] },
-  { name: "rock1", mesh: rockMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [0, -1, 0] },
-  { name: "rock2", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [0, -1.5, 0] },
-  { name: "ground", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [0, -3, 0] },
-  { name: "sun", mesh: sunMesh, texture: sunTexture, mapping: BUMP_MAPPING, offset: [Math.sin(0) * 3, Math.cos(0) * 2, -5] },
+  { name: "pyramid1", mesh: pyramidMesh, texture: sandBrickTexture, mapping: BUMP_MAPPING, offset: [-1.5, -1.5, 0], scene: 3 },
+  { name: "pyramid2", mesh: pyramidMesh, texture: sandBrickTexture, mapping: BUMP_MAPPING, offset: [1.5, -1.5, 0], scene: 3 },
+  { name: "canyon1", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-3.75, 0, 0], scene: 3 },
+  { name: "canyon2", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [3.75, 0, 0], scene: 3 },
+  { name: "canyon3", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-4, 0, 0], scene: 3 },
+  { name: "canyon4", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [4, 0, 0], scene: 3 },
+  { name: "canyon5", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-4, -1, -0.25], scene: 3 },
+  { name: "canyon6", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [4, -1, -1], scene: 3 },
+  { name: "canyon7", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-3, -1, 1], scene: 3 },
+  { name: "canyon8", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [3, -1, 1], scene: 3 },
+  { name: "canyon9", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-3, 2, -1], scene: 3 },
+  { name: "canyon10", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [3, 2, -1], scene: 3 },
+  { name: "rock1", mesh: rockMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [0, -1, 0], scene: 3 },
+  { name: "rock2", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [0, -1.5, 0], scene: 3 },
+  { name: "ground", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [0, -3, 0], scene: 3 },
+  { name: "sun", mesh: sunMesh, texture: sunTexture, mapping: BUMP_MAPPING, offset: [Math.sin(0) * 3, Math.cos(0) * 2, -5], scene: 3 },
 ];
 
 gl.enable(gl.DEPTH_TEST);
 gl.clearColor(0, 0, 0, 1);
 const projection = perspective(Math.PI / 4, canvas.width / canvas.height, 0.1, 100);
 let lightWorld = [0, 2, 0];
+let currentScene = 3;
 
 // Interactive controls
 let pitch = 0, yaw = -0.5;      // mouse drag
@@ -251,12 +252,38 @@ document.addEventListener("keydown", e => {
   if (e.target === vertEditor || e.target === fragEditor) return;
   const step = 0.2;
   switch (e.key) {
-    case "ArrowUp": camY -= step; break;
-    case "ArrowDown": camY += step; break;
-    case "ArrowLeft": camX += step; break;
-    case "ArrowRight": camX -= step; break;
-    case "w": camZ += step; break;
-    case "s": camZ -= step; break;
+    case "ArrowUp":
+      camY -= step;
+      if (camY < -2) camY = -2;
+      break;
+    case "ArrowDown":
+      camY += step;
+      if (camY > 1) camY = 1;
+      break;
+    case "ArrowLeft":
+      camX += step;
+      if (camX > 2) camX = 2;
+      break;
+    case "ArrowRight":
+      camX -= step;
+      if (camX < -2) camX = -2;
+      break;
+    case "w":
+      camZ += step;
+      if (camZ > -5) camZ = -5;
+      break;
+    case "s":
+      camZ -= step;
+      if (camZ < -9) camZ = -9;
+      break;
+    case "a":
+      currentScene--;
+      if (currentScene < 3) camZ = 3; // locked at canyon temporrily
+      break;
+    case "d":
+      currentScene++;
+      if (currentScene > 3) currentScene = 3; // locked at canyon temporrily
+      break;
     default: return;
   }
   e.preventDefault();
@@ -276,6 +303,8 @@ document.getElementById("resetButton").addEventListener("click", () => {
   timeAngle = 0;
   document.getElementById("daySlider").value = timeAngle;
   document.getElementById("daySliderValue").textContent = timeAngle;
+  camX = 0, camY = 0, camZ = -7;
+  pitch = 0, yaw = -0.5;
   if (spinning == true) {
     spinning = !spinning;
   }
@@ -330,27 +359,29 @@ function render(time) {
   const rotation = ROTATE[axisSelect.value](sliderAngle * Math.PI / 180 + spinAngle);
 
   gl.activeTexture(gl.TEXTURE0);
-  for (const { name, mesh, texture, mapping, offset } of objects) {
+  for (const { name, mesh, texture, mapping, offset, scene } of objects) {
     gl.uniform1i(uIsSun, 0);
-    if(name === "canyon1" || name === "canyon2") {
-      gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(1, 4, 5)))));
-    } else if(name === "canyon3" || name === "canyon4") {
-      gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(multiply(rotation, rotateY(0.2)), scale(1, 3, 2)))));
-    } else if(name === "canyon5" || name === "canyon6") {
-      gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(multiply(rotation, multiply(rotateY(-0.3), rotateX(0.25))), scale(1, 1, 2)))));
-    } else if(name === "canyon7" || name === "canyon8" || name === "canyon9" || name === "canyon10") {
-      gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(scale(0.5, 1, 3.5), multiply(rotation, rotateZ(0.75))))));
-    } else if(name === "rock1") {
-      gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(0.5, 0.5, 0.5)))));
-    } else if(name === "rock2") {
-      gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(0.5, 0.5, 0.5)))));
-    } else if(name === "ground") {
-      gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(5, 1, 5)))));
-    } else if(name === "sun") {
-      gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...lightWorld), multiply(rotation, scale(0.25, 0.25, 0.25)))));
-      gl.uniform1i(uIsSun, 1);
-    } else {
-      gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), rotation)));
+    if (currentScene == scene) {
+      if(name === "canyon1" || name === "canyon2") {
+        gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(1, 4, 5)))));
+      } else if(name === "canyon3" || name === "canyon4") {
+        gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(multiply(rotation, rotateY(0.2)), scale(1, 3, 2)))));
+      } else if(name === "canyon5" || name === "canyon6") {
+        gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(multiply(rotation, multiply(rotateY(-0.3), rotateX(0.25))), scale(1, 1, 2)))));
+      } else if(name === "canyon7" || name === "canyon8" || name === "canyon9" || name === "canyon10") {
+        gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(scale(0.5, 1, 3.5), multiply(rotation, rotateZ(0.75))))));
+      } else if(name === "rock1") {
+        gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(0.5, 0.5, 0.5)))));
+      } else if(name === "rock2") {
+        gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(0.5, 0.5, 0.5)))));
+      } else if(name === "ground") {
+        gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(5, 1, 5)))));
+      } else if(name === "sun") {
+        gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...lightWorld), multiply(rotation, scale(0.25, 0.25, 0.25)))));
+        gl.uniform1i(uIsSun, 1);
+      } else {
+        gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), rotation)));
+      }
     }
     gl.uniform1i(uMapping, mapping);
     gl.bindTexture(gl.TEXTURE_2D, texture);
