@@ -730,13 +730,36 @@ function render() {
   }
   for (const p of S.pyramids) {
     const charging = !p.open && p.progress > 0;
-    const shake = charging ? translate((Math.random() - 0.5) * 0.03, 0, (Math.random() - 0.5) * 0.03) : translate(0, 0, 0);
+    const age = p.open ? S.time - p.openTime : 0;
+    const breakT = p.open ? age / 0.55 : 0; // tip lifts over ~0.55s as stars emerge
+    const shakeAmt = charging ? 0.03 : (p.open && breakT < 1 ? 0.06 * (1 - breakT) : 0);
+    const shake = shakeAmt
+      ? translate((Math.random() - 0.5) * shakeAmt, 0, (Math.random() - 0.5) * shakeAmt)
+      : translate(0, 0, 0);
     const tint = p.locked ? PALETTE.sand.map(v => v * 0.55) : PALETTE.sand;
     const pond = Math.min(1, p.reflShare * 1.6) * S.sunI;            // 0 when the pond is not lighting this pyramid
+    const glow = pyramidGlow(p).map((v, i) => v + [0.25, 0.4, 0.6][i] * pond);
     gl.uniform3fv(lit.u.uReflPos, p.reflHit || [0, 0, 0]);
     gl.uniform3fv(lit.u.uReflColor, [0.8 * pond, 0.95 * pond, 1.2 * pond]);
-    setMaterial(TEXTURES.sand, tint, pyramidGlow(p).map((v, i) => v + [0.25, 0.4, 0.6][i] * pond), [1, 1], 0, p.open ? p.h * 0.72 : 1e9);
+
+    // Base / seal body: tip clipped once opened
+    const cutY = p.h * 0.72;
+    setMaterial(TEXTURES.sand, tint, glow, [1, 1], 0, p.open ? cutY : 1e9);
     drawMesh(MESHES.pyramid, multiply(shake, p.model));
+
+    // Tip lifts off when the seal breaks (synced with star burst via openTime)
+    if (p.open && breakT < 1.25) {
+      const tipH = p.h * 0.28;
+      const tipW = p.w * 0.28;
+      const lift = breakT * 1.1;
+      const tipFade = breakT > 1 ? 1 - (breakT - 1) / 0.25 : 1;
+      const tipModel = multiply(
+        translate(p.pos[0], cutY + tipH / 2 + lift, p.pos[2]),
+        scale(tipW * tipFade, tipH * tipFade, tipW * tipFade)
+      );
+      setMaterial(TEXTURES.sand, tint, glow.map(v => v * tipFade), [1, 1], 0, 1e9);
+      drawMesh(MESHES.pyramid, multiply(shake, tipModel));
+    }
   }
   gl.uniform3fv(lit.u.uReflColor, [0, 0, 0]);
   if (S.state !== "night" || S.sun.y > -1) {
