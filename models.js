@@ -180,7 +180,7 @@ function createCone(radius = 1, height = 2, segments = 64) {
     const positions = [], normals = [], tangents = [], texCoords = [], indices = [];
 
     // Cone's Slope
-    const slope = Math.sqrt(radius^2 + height^2);
+    const slope = Math.sqrt(radius ** 2 + height ** 2); //fixed exp
     const cosSlope = radius / slope, sinSlope = height / slope;
     for (let latitude = 0; latitude <= segments; latitude++) {
         const theta = latitude * 2 * Math.PI / segments;

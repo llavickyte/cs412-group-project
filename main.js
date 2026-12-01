@@ -49,6 +49,8 @@ in vec2 vTexCoord;
 in vec4 vLightClip;
 
 uniform sampler2D uTexture;
+uniform sampler2D uTexture2; 
+uniform float uBlend;
 uniform sampler2D uShadowMap;
 uniform int uMode;            // 0 = lit object, 1 = the sun itself, 2 = water
 uniform vec3 uSunPos, uSunColor, uAmbient, uEye, uSky;
@@ -77,6 +79,22 @@ float shadow() {
     for (int j = -1; j <= 1; j++)
       lit += (p.z - 0.003 > texture(uShadowMap, p.xy + vec2(i, j) * texel).r) ? 0.0 : 1.0;
   return lit / 9.0;
+}
+
+uniform vec3 uMoonDir, uMoonColor;
+const vec3 Kd = vec3(0.8), Ks = vec3(0.4);
+const vec3 ATT = vec3(1.0, 0.0, 0.002);       // a, b, c in 1 / (a + b·d + c·d²)
+const float SHININESS = 64.0;                 // Blinn exponent
+
+vec3 calculateLight(vec4 lightPos, vec3 lightColor, vec3 N, vec3 V, vec3 baseColor, float visibility) {
+  vec3 Lv = lightPos.w == 0.0 ? normalize(lightPos.xyz) : lightPos.xyz - vWorld;
+  float d = length(Lv);
+  vec3 L = Lv / max(d, 1e-4);
+  float att = lightPos.w == 0.0 ? 1.0 : 1.0 / (ATT.x + ATT.y * d + ATT.z * d * d);
+  float cosTheta = max(dot(N, L), 0.0);
+  vec3 H = normalize(L + V);                  // Blinn-Phong halfway vector
+  float spec = pow(max(dot(N, H), 0.0), SHININESS) * step(0.0, dot(N, L));
+  return att * visibility * lightColor * (Kd * baseColor * cosTheta + Ks * spec);
 }
 
 void main() {
@@ -113,7 +131,8 @@ void main() {
   float dhdu = (height(uv + du) - height(uv - du)) * 0.5;
   float dhdv = (height(uv + dv) - height(uv - dv)) * 0.5;
   vec3 n = normalize(vec3(-bumpScale * dhdu, -bumpScale * dhdv, 1.0));
-  vec3 baseColor = texture(uTexture, uv).rgb * uTint;
+  float rocky = uBlend * smoothstep(0.7, 1.6, vWorld.y);
+  vec3 baseColor = mix(texture(uTexture, uv).rgb, texture(uTexture2, uv * 0.5).rgb, rocky) * uTint;
 
   if (!gl_FrontFacing) {                 // the inside of an opened pyramid glows
     fragColor = vec4(baseColor * 0.2 + uGlow * 1.5, 1.0);
@@ -121,14 +140,10 @@ void main() {
   }
 
   N = normalize(TBN * n);
-  vec3 R = reflect(-L, N);
-  float lit = shadow();
-  float diff = max(dot(N, L), 0.0) * lit;
-  float spec = pow(max(dot(V, R), 0.0), 32.0) * lit;
-
-  vec3 color = baseColor * uAmbient + 0.8 * baseColor * uSunColor * diff + 0.4 * uSunColor * spec;
-  vec3 Lr = normalize(uReflPos - vWorld);      // light arriving from the pond
-  color += 0.9 * baseColor * uReflColor * max(dot(N, Lr), 0.0);
+  vec3 color = baseColor * uAmbient                                                  // Ia·Ka
+  + calculateLight(vec4(uSunPos, 1.0),  uSunColor,         N, V, baseColor, shadow())
+  + calculateLight(vec4(uReflPos, 1.0), 1.1 * uReflColor,  N, V, baseColor, 1.0)   // the pond bounce is a 2nd point light
+  + calculateLight(vec4(uMoonDir, 0.0), uMoonColor,        N, V, baseColor, 1.0);  // directional moonlight
   fragColor = vec4(color + uGlow, 1.0);
 }
 `;
@@ -250,6 +265,9 @@ function loadTexture(url) {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
   };
   image.src = url;
   return texture;
@@ -260,7 +278,7 @@ const MESHES = {
   cube: createMesh(createCube()),
   sphere: createMesh(createSphere(32))
 };
-const TEXTURES = { sand: loadTexture(TEXTURE_DATA.sand), stone: loadTexture(TEXTURE_DATA.stone), sun: loadTexture(TEXTURE_DATA.sun) };
+const TEXTURES = { sand2: loadTexture(TEXTURE_DATA.sand2), sand: loadTexture(TEXTURE_DATA.sand), stone: loadTexture(TEXTURE_DATA.stone), sun: loadTexture(TEXTURE_DATA.sun) };
 
 // Shadow map: a depth texture rendered from the sun
 const SHADOW_SIZE = 1024;
@@ -719,9 +737,18 @@ function render() {
   gl.uniform1i(lit.u.uShadowMap, 1);
   gl.activeTexture(gl.TEXTURE1);
   gl.bindTexture(gl.TEXTURE_2D, shadowTexture);
+  gl.uniform3fv(lit.u.uMoonDir, [-0.3, 0.8, 0.5]);
+  gl.uniform3fv(lit.u.uMoonColor, [0.10, 0.14, 0.28].map(v => v * S.nightT));
+  gl.uniform1i(lit.u.uTexture2, 2);
+  gl.activeTexture(gl.TEXTURE2); 
+  gl.bindTexture(gl.TEXTURE_2D, TEXTURES.sand2);  
 
+    gl.uniform1f(lit.u.uBlend, 0);   //default for everything else
   setMaterial(S.spec.groundTex === "stone" ? TEXTURES.stone : TEXTURES.sand, S.spec.groundTex === "stone" ? PALETTE.stone : PALETTE.sand);
+  gl.uniform1f(lit.u.uBlend, S.spec.groundTex === "sand" ? 1 : 0);   // ground only
   drawMesh(S.groundMesh, translate(0, 0, 0));
+  gl.uniform1f(lit.u.uBlend, 0);   //reset for water, rocks, pyramids, sun
+  
   if (S.water) { setMaterial(TEXTURES.sand, PALETTE.water, [0, 0, 0], [1, 1], 2); drawMesh(S.water.mesh, translate(0, 0, 0)); }
   gl.uniform3fv(lit.u.uReflColor, [0, 0, 0]);
   for (const o of S.objects) {
