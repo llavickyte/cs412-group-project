@@ -278,7 +278,13 @@ const MESHES = {
   cube: createMesh(createCube()),
   sphere: createMesh(createSphere(32))
 };
-const TEXTURES = { sand2: loadTexture(TEXTURE_DATA.sand2), sand: loadTexture(TEXTURE_DATA.sand), sandStone: loadTexture(TEXTURE_DATA.sandStone), stone: loadTexture(TEXTURE_DATA.stone), sun: loadTexture(TEXTURE_DATA.sun) };
+const TEXTURES = {
+  sand2: loadTexture(TEXTURE_DATA.sand2),
+  sand: loadTexture(TEXTURE_DATA.sand),
+  sandStone: loadTexture(TEXTURE_DATA.sandStone),
+  stone: loadTexture(TEXTURE_DATA.stone),
+  sun: loadTexture(TEXTURE_DATA.sun)
+};
 
 // Shadow map: a depth texture rendered from the sun
 const SHADOW_SIZE = 1024;
@@ -338,7 +344,9 @@ let view, projection, viewProj, eye;
 function updateCamera() {
   const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
   const w = Math.floor(canvas.clientWidth * dpr), h = Math.floor(canvas.clientHeight * dpr);
-  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w; canvas.height = h;
+  }
   const cam = S.spec.camera;
   const aspect = canvas.width / canvas.height;
   const yaw = cam.yaw + S.camYaw, pitch = cam.pitch + S.camPitch;
@@ -421,14 +429,20 @@ const badgeBox = document.getElementById("badges");
 function loadLevel(index) {
   const spec = LEVELS[index], built = spec.build();
   S.level = index; S.spec = spec;
-  S.objects = built.objects.map(o => ({ ...o, inv: invert(o.model), axisLen: [0, 1, 2].map(k => Math.hypot(o.model[k * 4], o.model[k * 4 + 1], o.model[k * 4 + 2])) }));
+  S.objects = built.objects.map(o =>({ ...o, inv: invert(o.model), axisLen: [0, 1, 2].map(k => Math.hypot(o.model[k * 4], o.model[k * 4 + 1], o.model[k * 4 + 2])) }));
 
   S.pyramids = built.pyramids.map((p, i) => {
     const w = p.size * 1.6, h = p.size * 1.4, [x, , z] = p.pos;
     return {
       ...p, index: i, w, h, progress: 0, open: false, openTime: 0, locked: false,
       model: multiply(translate(x, h / 2, z), scale(w, h, w)),
-      samples: [[x, h * 0.8, z], [x + 0.18 * w, h * 0.45, z + 0.18 * w], [x - 0.18 * w, h * 0.45, z + 0.18 * w], [x + 0.18 * w, h * 0.45, z - 0.18 * w], [x - 0.18 * w, h * 0.45, z - 0.18 * w]]
+      samples: [
+        [x, h * 0.8, z],
+        [x + 0.18 * w, h * 0.45, z + 0.18 * w],
+        [x - 0.18 * w, h * 0.45, z + 0.18 * w],
+        [x + 0.18 * w, h * 0.45, z - 0.18 * w],
+        [x - 0.18 * w, h * 0.45, z - 0.18 * w]
+      ]
     };
   });
 
@@ -450,7 +464,14 @@ function loadLevel(index) {
   S.camYaw = 0; S.camPitch = 0; S.camZoom = 0; S.cover = 0; S.wind = [0, 0]; S.sunI = 1;
 
   badgeBox.innerHTML = "";
-  S.pyramids.forEach(p => { if (p.order !== undefined) { p.badge = document.createElement("div"); p.badge.className = "badge"; p.badge.textContent = ["I", "II", "III"][p.order]; badgeBox.appendChild(p.badge); } });
+  S.pyramids.forEach(p => {
+    if (p.order !== undefined) {
+      p.badge = document.createElement("div");
+      p.badge.className = "badge";
+      p.badge.textContent = ["I", "II", "III"][p.order];
+      badgeBox.appendChild(p.badge);
+    }
+  });
   document.getElementById("fluidcanvas").style.display = spec.storm ? "" : "none";   // the fluid is only used in the Storm
   document.getElementById("fluidcanvas").classList.toggle("storm", !!spec.storm);   // storm: the fluid darkens the scene instead of glowing
   config.DENSITY_DISSIPATION = 0.3; config.VELOCITY_DISSIPATION = 1.2; config.CURL = 6;    // clouds linger and swirl slowly
@@ -467,22 +488,55 @@ canvas.addEventListener("pointerdown", e => {
   dragging = true; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = "grabbing";
   [S.sun.tx, S.sun.ty] = pointerToSun(e);
 });
-canvas.addEventListener("pointermove", e => { if (dragging) [S.sun.tx, S.sun.ty] = pointerToSun(e); });
-canvas.addEventListener("pointerup", () => { dragging = false; canvas.style.cursor = "grab"; });
+canvas.addEventListener("pointermove", e => {
+  if (dragging) [S.sun.tx, S.sun.ty] = pointerToSun(e);
+});
+canvas.addEventListener("pointerup", () => {
+  dragging = false;
+  canvas.style.cursor = "grab";
+});
 
 document.addEventListener("keydown", e => {
   const step = 0.04;
   switch (e.key.toLowerCase()) {
-    case "n": if (S.state === "day") S.keyNight = true; break;
-    case "r": if (S.state !== "title") { loadLevel(S.level); S.state = "day"; } break;
-    case "enter": case " ": if (S.state === "title") startGame(); else if (S.state === "result" && S.winT > 1) resultButton.click(); break;
-    case "arrowleft": S.camYaw -= step; break;
-    case "arrowright": S.camYaw += step; break;
-    case "arrowup": S.camPitch = Math.min(0.3, S.camPitch + step); break;
-    case "arrowdown": S.camPitch = Math.max(-0.2, S.camPitch - step); break;
-    case "w": S.camZoom = Math.max(-3, S.camZoom - 0.3); break;
-    case "s": S.camZoom = Math.min(4, S.camZoom + 0.3); break;
-    case "1": case "2": case "3": case "4": case "5": if (S.state !== "title") { loadLevel(Number(e.key) - 1); S.state = "day"; } break;   // shortcut for testing
+    case "n": 
+      if (S.state === "day") S.keyNight = true;
+      break;
+    case "r":
+      if (S.state !== "title") {
+        loadLevel(S.level);
+        S.state = "day";
+      }
+      break;
+    case "enter":
+    case " ":
+      if (S.state === "title") startGame();
+      else if (S.state === "result" && S.winT > 1) resultButton.click();
+      break;
+    case "arrowleft":
+      S.camYaw -= step;
+      break;
+    case "arrowright":
+      S.camYaw += step;
+      break;
+    case "arrowup":
+      S.camPitch = Math.min(0.3, S.camPitch + step);
+      break;
+    case "arrowdown":
+      S.camPitch = Math.max(-0.2, S.camPitch - step);
+      break;
+    case "w":
+      S.camZoom = Math.max(-3, S.camZoom - 0.3);
+      break;
+    case "s":
+      S.camZoom = Math.min(4, S.camZoom + 0.3);
+      break;
+    case "1": case "2": case "3": case "4": case "5":
+      if (S.state !== "title") {
+        loadLevel(Number(e.key) - 1);
+        S.state = "day";
+      }
+      break;   // shortcut for testing
     default: return;
   }
   e.preventDefault();
@@ -493,7 +547,12 @@ const $ = id => document.getElementById(id);
 const startScreen = $("startScreen"), resultPanel = $("resultPanel"), resultButton = $("resultButton");
 const hide = el => el.classList.add("hidden"), show = el => el.classList.remove("hidden");
 
-function startGame() { hide(startScreen); S.restored = []; loadLevel(0); S.state = "day"; }
+function startGame() {
+  hide(startScreen);
+  S.restored = [];
+  loadLevel(0);
+  S.state = "day";
+}
 $("startButton").addEventListener("click", startGame);
 
 function showResult(title, text, button, onClick) {
@@ -551,9 +610,17 @@ function updatePyramids(dt, sunPos) {
     if (p.open) continue;
     let reached = 0, viaWater = 0, hitSum = [0, 0, 0];
     for (const s of p.samples) {
-      if (!lightBlocked(s, sunPos)) { reached++; continue; }
+      if (!lightBlocked(s, sunPos)) {
+        reached++;
+        continue;
+      }
       const hit = reflectionPoint(s);
-      if (hit) { reached++; viaWater++; hitSum = v3add(hitSum, hit); if (S.beams.length < 12) S.beams.push([hit, s]); }
+      if (hit) {
+        reached++;
+        viaWater++;
+        hitSum = v3add(hitSum, hit);
+        if (S.beams.length < 12) S.beams.push([hit, s]);
+      }
     }
     p.reflShare = viaWater / p.samples.length;                       // how much of the pyramid the pond is lighting
     p.reflHit = viaWater ? v3scale(hitSum, 1 / viaWater) : [0, 0, 0];   // the spot on the pond the light comes from
@@ -656,7 +723,10 @@ function setMaterial(texture, tint, glow = [0, 0, 0], texScale = [1, 1], mode = 
 }
 
 function pyramidGlow(p) {
-  if (p.open) return PALETTE.star.map(v => v * (0.35 + 0.65 * Math.exp(-(S.time - p.openTime) * 1.2)));
+  if (p.open) {
+    const age = S.time - p.openTime;
+    return PALETTE.star.map(v => v * Math.exp(-age * 1.2)); // Allows for glow decay after tip lift off
+  }
   return PALETTE.star.map(v => v * 0.5 * p.progress / sealTime());
 }
 
@@ -666,7 +736,11 @@ function drawShadowMap(lightVP) {
   gl.clear(gl.DEPTH_BUFFER_BIT);
   gl.useProgram(depthProg.program);
   gl.uniformMatrix4fv(depthProg.u.uLightVP, false, lightVP);
-  const draw = (mesh, model) => { gl.uniformMatrix4fv(depthProg.u.uModel, false, model); gl.bindVertexArray(mesh.vao); gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0); };
+  const draw = (mesh, model) => {
+    gl.uniformMatrix4fv(depthProg.u.uModel, false, model);
+    gl.bindVertexArray(mesh.vao);
+    gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
+  };
   for (const o of S.objects) if (o.occluder) draw(MESHES[o.mesh], o.model);
   for (const p of S.pyramids) draw(MESHES.pyramid, p.model);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -879,5 +953,14 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 
-window.__game = { S, flock, loadLevel, openPyramid, beginNight, lightBlocked, reflectionPoint, sunWorld };   // handy in the browser console for testing
+window.__game = {
+  S,
+  flock,
+  loadLevel,
+  openPyramid,
+  beginNight,
+  lightBlocked,
+  reflectionPoint,
+  sunWorld
+};   // handy in the browser console for testing
 })();

@@ -8,7 +8,10 @@ const SLOT_Z = -7;
 const SKY_POS = { hearth: [-6, 6.4], well: [6.3, 6.4], twins: [-6.4, 2.2], kite: [6.4, 2.4] };
 const SUN_BOUNDS = { xMin: -8.5, xMax: 8.5, yMin: -2, yMax: 7.5 };
 
-function smoothstep(a, b, x) { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+function smoothstep(a, b, x) {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
 
 // Rolling dunes that stay flat in the middle of the play area
 function dunes(flatRadius = 6, amp = 1) {
