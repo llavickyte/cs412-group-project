@@ -778,7 +778,9 @@ function drawLines(vertices, color) {
   gl.enableVertexAttribArray(1);
 }
 
-function constellationLines(cons) { return cons.edges.flatMap(([a, b]) => [cons.verts[a], cons.verts[b]]); }
+function constellationLines(cons) { 
+  return cons.edges.flatMap(([a, b]) => [cons.verts[a], cons.verts[b]]); 
+}
 
 function render() {
   updateCamera();

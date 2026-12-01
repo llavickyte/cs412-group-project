@@ -22,7 +22,7 @@ function dunes(flatRadius = 6, amp = 1) {
     return amp * (base + 0.75) * smoothstep(flatRadius, flatRadius + 7, r) + ripple;
   };
 }
-const flatGround = () => 0;
+const flatGround = () => 0.1;
 
 const box = (model, extra = {}) => ({ mesh: "cube", tex: "stone", model, occluder: true, obstacle: true, half: 1, ...extra });
 const rock = (t, r) => ({ mesh: "sphere", tex: "stone", model: TRS(t, 0, [r, r * 0.8, r]), occluder: true, obstacle: true, half: 1 });
@@ -55,7 +55,8 @@ const CONSTELLATIONS = {
 const LEVELS = [
   {
     name: "Desert",
-    hint: "Drag the sun across the sky. Hold its light on the pyramid for about 2 seconds to break the seal, then lead the stars. Press N, or drag the sun below the horizon, to bring the night.",
+    hint: "Drag the sun across the sky. Hold its light on the pyramid for about 2 seconds to break the seal, then lead the stars. "
+      + "Press N, or drag the sun below the horizon, to bring the night. Press R to reset level. Use W, S, and the arrow keys to alter your perspective",
     story: "The Hearth burns again. Somewhere a shepherd looks up and finds the way home.",
     camera: { target: [0, 2.4, -3], dist: 13, yaw: 0, pitch: 0.1 },
     sunStart: [-5.5, 0.3],   // a low, dim sun: lift it into the sky
@@ -82,7 +83,7 @@ const LEVELS = [
     build() {
       return {
         objects: [
-          box(TRS([1.5, 1.3, -5.2], 0, [3, 1.5, 0.3])),         // back wall: blocks low direct light
+          box(TRS([1.5, 1.3, -5.2], 0, [4, 1.5, 0.3])),         // back wall: blocks low direct light
           box(TRS([1.5, 1.4, 1.2], 0, [1.4, 0.15, 1.8])),       // stone shelf over the hidden pyramid
           box(TRS([0.1, 0.63, 1.2], 0, [0.1, 0.63, 1.8])),      // left side wall under the shelf
           box(TRS([2.9, 0.63, 1.2], 0, [0.1, 0.63, 1.8])),      // right side wall under the shelf
@@ -173,7 +174,7 @@ const LEVELS = [
     ground: dunes(5, 0.9),
     groundTex: "sand",
     finale: true,
-    constellation: { shape: "crown", center: [0, 4.6], scale: [3.2, 2.7] },
+    constellation: { shape: "crown", center: [0, 5.6], scale: [3.2, 2.7] },
     build() {
       return {
         objects: [],
