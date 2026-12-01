@@ -71,7 +71,7 @@ const LEVELS = [
     hint: "One pyramid hides under a stone shelf where the sun cannot reach. Bounce the light off the water instead: the sun's reflection must slip under the shelf. Careful, the water also lures the stars away.",
     story: "The Well fills with stars. Travelers at the oasis no longer drink in the dark.",
     camera: { target: [0.5, 1.6, -1.5], dist: 12.5, yaw: -0.1, pitch: 0.4 },
-    sunStart: [-6, 1.2],
+    sunStart: [4, 1.2],
     ground: dunes(7, 1),
     groundTex: "sand",
     water: { cx: 1.5, cz: -1.8, r: 2.9, y: 0.03, center: [1.5, 0.6, -1.8], radius: 4.2 },   // a round pond; center / radius = how far it pulls the stars
@@ -79,7 +79,7 @@ const LEVELS = [
     build() {
       return {
         objects: [
-          box(TRS([1.5, 1.3, -5.2], 0, [3, 1.3, 0.3])),         // back wall: blocks low direct light
+          box(TRS([1.5, 1.3, -5.2], 0, [3, 1.5, 0.3])),         // back wall: blocks low direct light
           box(TRS([1.5, 1.4, 1.2], 0, [1.4, 0.15, 1.8])),       // stone shelf over the hidden pyramid
           box(TRS([0.1, 0.63, 1.2], 0, [0.1, 0.63, 1.8])),      // left side wall under the shelf
           box(TRS([2.9, 0.63, 1.2], 0, [0.1, 0.63, 1.8])),      // right side wall under the shelf
@@ -99,7 +99,7 @@ const LEVELS = [
     camera: { target: [0, 3, -3], dist: 11.5, yaw: 0, pitch: 0.12 },
     sunStart: [-5, 4.5],
     ground: flatGround,
-    groundTex: "stone",
+    groundTex: "sand",
     constellation: { shape: "twins", center: [0, 5.6], scale: [2.2, 1.35] },
     build() {
       // The original canyon test scene, lifted so its floor sits at y = 0
@@ -116,6 +116,16 @@ const LEVELS = [
         box(lift(multiply(t(3, -1, 1), multiply(scale(0.5, 1, 3.5), rotateZ(0.75))))),
         box(lift(multiply(t(-3, 2, -1), multiply(scale(0.5, 1, 3.5), rotateZ(0.75))))),
         box(lift(multiply(t(3, 2, -1), multiply(scale(0.5, 1, 3.5), rotateZ(0.75))))),
+        box(lift(multiply(t(-3.85, 0, -10), scale(1, 4, 5)))),
+        box(lift(multiply(t(3.85, 0, -10), scale(1, 4, 5)))),
+        box(lift(multiply(t(-4.1, 0, -10), multiply(rotateY(0.2), scale(1, 3, 2))))),
+        box(lift(multiply(t(4.1, 0, -10), multiply(rotateY(0.2), scale(1, 3, 2))))),
+        box(lift(multiply(t(-4.1, -1, -10.25), multiply(multiply(rotateY(-0.3), rotateX(0.25)), scale(1, 1, 2))))),
+        box(lift(multiply(t(4.1, -1, -11), multiply(multiply(rotateY(-0.3), rotateX(0.25)), scale(1, 1, 2))))),
+        box(lift(multiply(t(-3.1, -1, -9), multiply(scale(0.5, 1, 3.5), rotateZ(0.75))))),
+        box(lift(multiply(t(3.1, -1, -9), multiply(scale(0.5, 1, 3.5), rotateZ(0.75))))),
+        box(lift(multiply(t(-3.1, 2, -11), multiply(scale(0.5, 1, 3.5), rotateZ(0.75))))),
+        box(lift(multiply(t(3, 2, -11), multiply(scale(0.5, 1, 3.5), rotateZ(0.75))))),
         { mesh: "sphere", tex: "stone", model: lift(multiply(t(0, -1, 0), scale(0.5, 0.5, 0.5))), occluder: true, obstacle: true, half: 1 },
         box(lift(multiply(t(0, -1.5, 0), scale(0.5, 0.5, 0.5)))),
         box(lift(multiply(t(0, -3, 0), scale(5, 1, 5))), { obstacle: false, occluder: false, texScale: [3, 3] }),
@@ -135,7 +145,7 @@ const LEVELS = [
     hint: "Storm clouds swallow the sunlight and the wind scatters the flock. Hold the sun still to burn a gap in the clouds; moving it stirs the air. Open both pyramids.",
     story: "Through the storm the Kite rises. The wind remembers it was once a guide.",
     camera: { target: [0, 2.4, -3], dist: 13, yaw: 0.08, pitch: 0.1 },
-    sunStart: [0, 4.5],
+    sunStart: [-9, 0.5],
     ground: dunes(6, 1.3),
     groundTex: "sand",
     storm: true,

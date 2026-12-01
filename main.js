@@ -7,7 +7,7 @@
 // Colors
 const PALETTE = {
   skyDay: [0.45, 0.72, 0.95], skyDusk: [0.85, 0.42, 0.22], skyNight: [0.03, 0.05, 0.12],
-  sand: [1.0, 0.92, 0.78], stone: [0.85, 0.72, 0.62], water: [0.12, 0.45, 0.55],
+  sand: [1.0, 0.92, 0.78], sandStone: [1.0, 0.92, 0.78], stone: [0.85, 0.72, 0.62], water: [0.12, 0.45, 0.55],
   sunTint: [1.4, 1.15, 0.8], star: [1.0, 0.82, 0.42], starWhite: [1.0, 0.97, 0.9],
   ambientDay: [0.3, 0.27, 0.25], ambientNight: [0.06, 0.08, 0.16]
 };
@@ -278,7 +278,7 @@ const MESHES = {
   cube: createMesh(createCube()),
   sphere: createMesh(createSphere(32))
 };
-const TEXTURES = { sand2: loadTexture(TEXTURE_DATA.sand2), sand: loadTexture(TEXTURE_DATA.sand), stone: loadTexture(TEXTURE_DATA.stone), sun: loadTexture(TEXTURE_DATA.sun) };
+const TEXTURES = { sand2: loadTexture(TEXTURE_DATA.sand2), sand: loadTexture(TEXTURE_DATA.sand), sandStone: loadTexture(TEXTURE_DATA.sandStone), stone: loadTexture(TEXTURE_DATA.stone), sun: loadTexture(TEXTURE_DATA.sun) };
 
 // Shadow map: a depth texture rendered from the sun
 const SHADOW_SIZE = 1024;
@@ -743,7 +743,7 @@ function render() {
   gl.activeTexture(gl.TEXTURE2); 
   gl.bindTexture(gl.TEXTURE_2D, TEXTURES.sand2);  
 
-    gl.uniform1f(lit.u.uBlend, 0);   //default for everything else
+  gl.uniform1f(lit.u.uBlend, 0);   //default for everything else
   setMaterial(S.spec.groundTex === "stone" ? TEXTURES.stone : TEXTURES.sand, S.spec.groundTex === "stone" ? PALETTE.stone : PALETTE.sand);
   gl.uniform1f(lit.u.uBlend, S.spec.groundTex === "sand" ? 1 : 0);   // ground only
   drawMesh(S.groundMesh, translate(0, 0, 0));
@@ -771,7 +771,7 @@ function render() {
 
     // Base / seal body: tip clipped once opened
     const cutY = p.h * 0.72;
-    setMaterial(TEXTURES.sand, tint, glow, [1, 1], 0, p.open ? cutY : 1e9);
+    setMaterial(TEXTURES.sandStone, tint, glow, [1, 1], 0, p.open ? cutY : 1e9);
     drawMesh(MESHES.pyramid, multiply(shake, p.model));
 
     // Tip lifts off when the seal breaks (synced with star burst via openTime)
@@ -784,7 +784,7 @@ function render() {
         translate(p.pos[0], cutY + tipH / 2 + lift, p.pos[2]),
         scale(tipW * tipFade, tipH * tipFade, tipW * tipFade)
       );
-      setMaterial(TEXTURES.sand, tint, glow.map(v => v * tipFade), [1, 1], 0, 1e9);
+      setMaterial(TEXTURES.sandStone, tint, glow.map(v => v * tipFade), [1, 1], 0, 1e9);
       drawMesh(MESHES.pyramid, multiply(shake, tipModel));
     }
   }
