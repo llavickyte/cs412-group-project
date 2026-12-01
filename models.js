@@ -326,3 +326,56 @@ function createPyramid() {
         indices: new Uint16Array(indices)
     };
 }
+// Ground: a size x size grid in XZ, heightFn(x, z) gives the height and uvRepeat tiles the texture
+function createGround(size = 40, segments = 120, heightFn = () => 0, uvRepeat = 10) {
+  const positions = [], normals = [], tangents = [], texCoords = [], indices = [];
+  const e = 0.05;
+  for (let j = 0; j <= segments; j++) {
+    for (let i = 0; i <= segments; i++) {
+      const u = i / segments, v = j / segments;
+      const x = (u - 0.5) * size, z = (v - 0.5) * size;
+      const y = heightFn(x, z);
+      positions.push(x, y, z);
+      const dx = (heightFn(x + e, z) - heightFn(x - e, z)) / (2 * e);
+      const dz = (heightFn(x, z + e) - heightFn(x, z - e)) / (2 * e);
+      const n = [-dx, 1, -dz], nl = Math.hypot(...n);
+      normals.push(n[0] / nl, n[1] / nl, n[2] / nl);
+      const t = [1, dx, 0], tl = Math.hypot(...t);
+      tangents.push(t[0] / tl, t[1] / tl, t[2] / tl);
+      texCoords.push(u * uvRepeat, (1 - v) * uvRepeat);
+    }
+  }
+  const row = segments + 1;
+  for (let j = 0; j < segments; j++) {
+    for (let i = 0; i < segments; i++) {
+      const a = j * row + i, b = a + 1, c = a + row, d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+  return {
+    positions: new Float32Array(positions),
+    normals: new Float32Array(normals),
+    tangents: new Float32Array(tangents),
+    texCoords: new Float32Array(texCoords),
+    indices: new Uint16Array(indices)
+  };
+}
+
+// Flat circle in XZ at height y (the oasis pond), texture coordinate (0.5, 0.5) is the center
+function createDisc(cx, cz, radius, y, segments = 64) {
+  const positions = [cx, y, cz], texCoords = [0.5, 0.5], indices = [];
+  for (let i = 0; i <= segments; i++) {
+    const a = 2 * Math.PI * i / segments, c = Math.cos(a), s = Math.sin(a);
+    positions.push(cx + c * radius, y, cz + s * radius);
+    texCoords.push(0.5 + 0.5 * c, 0.5 + 0.5 * s);
+    if (i < segments) indices.push(0, i + 2, i + 1);
+  }
+  const n = positions.length / 3;
+  return {
+    positions: new Float32Array(positions),
+    normals: new Float32Array(Array(n).fill([0, 1, 0]).flat()),
+    tangents: new Float32Array(Array(n).fill([1, 0, 0]).flat()),
+    texCoords: new Float32Array(texCoords),
+    indices: new Uint16Array(indices)
+  };
+}

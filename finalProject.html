@@ -1,79 +1,72 @@
+<!-- Samuel Landis | November 30 2026 -->
 <!DOCTYPE html>
 <html>
 
 <head>
   <meta charset="utf-8">
-  <title>Final Project</title>
+  <title>Keeper of the Sun</title>
   <style>
-    body { background: #111; color: #bebfff; font-family: monospace; }
-    canvas { border: 1px solid #444; }
-    .layout { display: flex; gap: 10px; align-items: flex-start; }
-    .editors { display: flex; flex-direction: column; gap: 10px; }
-    textarea {
-      background: #040522;
-      color: #0f0;
-      font: 14px monospace;
-      width: 400px;
-      height: 200px;
-      box-sizing: border-box;
-      white-space: pre;
-    }
-    #shaderError { color: #f66; white-space: pre-wrap; width: 400px; margin: 0; }
-    .controls { margin-top: 10px; display: flex; flex-direction: column; gap: 5px; }
-    .control-row { display: flex; align-items: center; gap: 10px; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #05060f; color: #f3ead2; font-family: Georgia, serif; }
+    canvas { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; }
+    #glcanvas { z-index: 0; cursor: grab; }
+    /* the fluid is drawn on top of the 3D scene; "screen" blending makes its black background invisible */
+    #fluidcanvas { z-index: 1; pointer-events: none; mix-blend-mode: screen; }
+    /* Storm: invert the fluid and multiply it over the scene. The black background becomes white (no change)
+       and the cloud dye becomes dark, so the clouds block the light and the view. */
+    #fluidcanvas.storm { filter: invert(1); mix-blend-mode: multiply; }
+    .ui { position: fixed; z-index: 2; pointer-events: none; text-shadow: 0 1px 6px #000; }
+    #levelLabel { left: 20px; top: 14px; font-size: 22px; letter-spacing: 1px; }
+    #statusLabel { left: 50%; top: 52px; transform: translateX(-50%); text-align: center; font-size: 17px; max-width: 46vw; }
+    #starLabel { right: 20px; top: 14px; font-size: 20px; text-align: right; }
+    #hintLabel { left: 50%; bottom: 16px; transform: translateX(-50%); text-align: center; font-size: 14px; opacity: 0.85; max-width: 70vw; }
+    .badge { position: fixed; z-index: 2; pointer-events: none; transform: translate(-50%, -50%); font-size: 20px; color: #ffe29a; text-shadow: 0 0 8px #000; }
+    .panel { position: fixed; z-index: 3; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; background: rgba(5, 6, 15, 0.82); padding: 0 12vw; }
+    .panel h1 { font-size: 54px; margin: 0 0 8px; color: #ffd777; letter-spacing: 2px; }
+    .panel p { max-width: 640px; font-size: 18px; line-height: 1.5; margin: 6px 0; }
+    .panel button { margin-top: 22px; font: 20px Georgia, serif; padding: 10px 34px; color: #1b1405; background: #ffd777; border: none; border-radius: 4px; cursor: pointer; }
+    /* the win / lose message sits at the bottom so the constellation stays visible */
+    #resultPanel { justify-content: flex-end; padding-bottom: 7vh; background: linear-gradient(to bottom, rgba(5, 6, 15, 0) 35%, rgba(5, 6, 15, 0.88) 80%); }
+    #resultPanel h1 { font-size: 40px; }
+    .hidden { display: none; }
+    .promo { display: none; }  /* the fluid library looks for this popup, so it must exist */
   </style>
 </head>
 
 <body>
-  <h2>Final Project</h2>
+  <!-- the fluid library draws on the FIRST canvas on the page -->
+  <canvas id="fluidcanvas"></canvas>
+  <canvas id="glcanvas"></canvas>
 
-  <p>Edit the shaders on the left; the canvas updates as you type.<br>
-    Drag with the mouse to rotate the models.<br>
-    Use the arrow keys to move and w, s keys to zoom the camera.<br>
-    Use the slider and dropdown to rotate about an axis; the button starts/stops spinning.</p>
+  <div class="promo"><div class="promo-close"></div><a id="apple_link"></a><a id="google_link"></a></div>
 
-  <div class="layout">
-    <div class="editors">
-      <div>
-        <b>Vertex Shader</b><br>
-        <textarea id="vertEditor" spellcheck="false"></textarea>
-      </div>
-      <div>
-        <b>Fragment Shader</b><br>
-        <textarea id="fragEditor" spellcheck="false"></textarea>
-      </div>
-      <pre id="shaderError"></pre>
-    </div>
+  <div class="ui" id="levelLabel"></div>
+  <div class="ui" id="statusLabel"></div>
+  <div class="ui" id="starLabel"></div>
+  <div class="ui" id="hintLabel"></div>
+  <div id="badges"></div>
 
-    <div>
-      <canvas id="glcanvas" width="640" height="400"></canvas>
-
-      <div class="controls">
-        <div class="control-row">
-          <label for="daySlider">Time of Day:</label>
-          <input type="range" id="daySlider" min="0" max="1440" value="0">
-          <span id="daySliderValue">0</span>
-        </div>
-        <div class="control-row">
-          <label for="slider">Rotation Angle:</label>
-          <input type="range" id="slider" min="0" max="360" value="0">
-          <span id="sliderValue">0</span>
-        </div>
-        <div class="control-row">
-          <select id="axisSelect">
-            <option value="x">X Rotation</option>
-            <option value="y">Y Rotation</option>
-            <option value="z">Z Rotation</option>
-          </select>
-          <button id="spinButton">Start/Stop Rotation</button>
-          <button id="resetButton">Reset Scene</button>
-        </div>
-      </div>
-    </div>
+  <div class="panel" id="startScreen">
+    <h1>Keeper of the Sun</h1>
+    <p>The night sky is empty. Long ago the stars were sealed inside the ancient pyramids.</p>
+    <p>You are the keeper of the sun. Drag it across the sky. Where its light rests on a pyramid for two seconds, the seal breaks and the stars pour out to follow you.</p>
+    <p>Press <b>N</b> (or drag the sun below the horizon) to bring the night, and the stars will settle into their constellation.</p>
+    <button id="startButton">Begin</button>
   </div>
 
+  <div class="panel hidden" id="resultPanel">
+    <h1 id="resultTitle"></h1>
+    <p id="resultText"></p>
+    <button id="resultButton"></button>
+  </div>
+
+  <script src="textures.js"></script>
   <script src="transformations.js"></script>
   <script src="models.js"></script>
+  <script src="boids.js"></script>
+  <script src="levels.js"></script>
+  <script src="fluid-stubs.js"></script>
+  <script src="vendor/fluid-script.js"></script>
+  <script src="fluid-api.js"></script>
   <script src="main.js"></script>
 </body>
 

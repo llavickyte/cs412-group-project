@@ -1,108 +1,194 @@
+// Samuel Landis | November 30 2026
+// Keeper of the Sun: renderer and game loop
+// Everything is inside one function so our names (canvas, gl, ...) do not clash with the fluid library
+// The library's splat() is the only thing we call from it
+(() => {
+
+// Colors
+const PALETTE = {
+  skyDay: [0.45, 0.72, 0.95], skyDusk: [0.85, 0.42, 0.22], skyNight: [0.03, 0.05, 0.12],
+  sand: [1.0, 0.92, 0.78], stone: [0.85, 0.72, 0.62], water: [0.12, 0.45, 0.55],
+  sunTint: [1.4, 1.15, 0.8], star: [1.0, 0.82, 0.42], starWhite: [1.0, 0.97, 0.9],
+  ambientDay: [0.3, 0.27, 0.25], ambientNight: [0.06, 0.08, 0.16]
+};
+
+// Shaders (Phong and bump mapping in world space, with a shadow map)
 const VERTEX_SHADER = `#version 300 es
 in vec3 aPosition;
 in vec3 aNormal;
 in vec3 aTangent;
 in vec2 aTexCoord;
 
-uniform mat4 uModelView;
-uniform mat4 uProjection;
+uniform mat4 uModel, uView, uProjection, uLightVP;
 
-out vec3 vPosition;
+out vec3 vWorld;
 out vec3 vNormal;
 out vec3 vTangent;
 out vec2 vTexCoord;
+out vec4 vLightClip;
 
 void main() {
-  vec4 p = uModelView * vec4(aPosition, 1.0);
-  vPosition = p.xyz;
-
-  // Inverse transpose for potential non-uniform scalings
-  mat3 mv = mat3(uModelView);
-  vNormal = transpose(inverse(mv)) * aNormal;
-
-
-  vTangent = mv * aTangent;
+  vec4 world = uModel * vec4(aPosition, 1.0);
+  vWorld = world.xyz;
+  mat3 m = mat3(uModel);
+  vNormal = transpose(inverse(m)) * aNormal;   // inverse transpose for non-uniform scaling
+  vTangent = m * aTangent;
   vTexCoord = aTexCoord;
-  gl_Position = uProjection * p;
+  vLightClip = uLightVP * world;               // where this point is as seen from the sun
+  gl_Position = uProjection * uView * world;
 }
 `;
 
 const FRAGMENT_SHADER = `#version 300 es
-precision mediump float;
+precision highp float;
 
-in vec3 vPosition;
+in vec3 vWorld;
 in vec3 vNormal;
 in vec3 vTangent;
 in vec2 vTexCoord;
+in vec4 vLightClip;
 
-uniform vec3 uLightPos;
 uniform sampler2D uTexture;
-uniform int uMapping;  // 0 = bump mapping, 1 = normal mapping
-uniform int uIsSun;    // 1 = emissive sun sphere, 0 = standard lit object
-uniform float uLightIntensity;
+uniform sampler2D uShadowMap;
+uniform int uMode;            // 0 = lit object, 1 = the sun itself, 2 = water
+uniform vec3 uSunPos, uSunColor, uAmbient, uEye, uSky;
+uniform vec3 uTint, uGlow;
+uniform vec3 uReflPos, uReflColor;   // light bounced off the pond (black = none)    // uGlow = light the object gives off (opening pyramids)
+uniform vec2 uTexScale;
+uniform float uClipY, uTime;
 
 out vec4 fragColor;
 
 const float bumpScale = 3.0;
 
-// convert RGB to luminance (Rec._601 standard, https://en.wikipedia.org/wiki/Rec._601)
-// or you can use a height map texture
+// luminance of the texture is used as a height map (bump mapping)
 float height(vec2 uv) {
   vec3 c = texture(uTexture, uv).rgb;
   return 1.0 - dot(c, vec3(0.299, 0.587, 0.114));
 }
 
+// 1 = lit, 0 = in shadow: compare our depth with the closest depth the sun saw (3x3 average)
+float shadow() {
+  vec3 p = vLightClip.xyz / vLightClip.w * 0.5 + 0.5;
+  if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
+  vec2 texel = 1.0 / vec2(textureSize(uShadowMap, 0));
+  float lit = 0.0;
+  for (int i = -1; i <= 1; i++)
+    for (int j = -1; j <= 1; j++)
+      lit += (p.z - 0.003 > texture(uShadowMap, p.xy + vec2(i, j) * texel).r) ? 0.0 : 1.0;
+  return lit / 9.0;
+}
+
 void main() {
-  // Tangent frame (T, B, N)
+  if (vWorld.y > uClipY) discard;       // opened pyramids lose their tip
+
+  if (uMode == 1) {                      // the sun: just glowing texture
+    fragColor = vec4(texture(uTexture, vTexCoord).rgb * uTint + vec3(0.4, 0.25, 0.05), 1.0);
+    return;
+  }
+
+  vec3 V = normalize(uEye - vWorld);
+  vec3 L = normalize(uSunPos - vWorld);
+
+  if (uMode == 2) {                      // water: a mirror for the sky, with ripples and sun glitter
+    float ring = length(vTexCoord - 0.5) * 2.0;
+    vec3 n = normalize(vec3(0.05 * sin(ring * 30.0 - uTime * 2.0) * (vTexCoord.x - 0.5), 1.0, 0.05 * sin(ring * 30.0 - uTime * 2.0) * (vTexCoord.y - 0.5)) * vec3(8.0, 1.0, 8.0));
+    float fresnel = pow(1.0 - max(dot(n, V), 0.0), 3.0);               // shallow viewing angles reflect more
+    vec3 mirror = mix(uTint * 0.5, uSky, 0.6 + 0.4 * fresnel);         // mostly the sky's colour
+    float glint = pow(max(dot(reflect(-L, n), V), 0.0), 120.0);
+    float rim = smoothstep(1.0, 0.93, ring);                           // darker edge of the pond
+    fragColor = vec4(mirror * (0.5 + 0.5 * rim) + uSunColor * glint * 2.0, 1.0);
+    return;
+  }
+
+  // Tangent frame (T, B, N) and bump-mapped normal
   vec3 N = normalize(vNormal);
   vec3 T = normalize(vTangent - dot(vTangent, N) * N);
   vec3 B = cross(N, T);
   mat3 TBN = mat3(T, B, N);
 
-  vec3 baseColor;
-  vec3 n;
+  vec2 uv = vTexCoord * uTexScale;
+  vec2 du = vec2(1.0 / float(textureSize(uTexture, 0).x), 0.0);
+  vec2 dv = vec2(0.0, 1.0 / float(textureSize(uTexture, 0).y));
+  float dhdu = (height(uv + du) - height(uv - du)) * 0.5;
+  float dhdv = (height(uv + dv) - height(uv - dv)) * 0.5;
+  vec3 n = normalize(vec3(-bumpScale * dhdu, -bumpScale * dhdv, 1.0));
+  vec3 baseColor = texture(uTexture, uv).rgb * uTint;
 
-  if (uMapping == 0) {
-    // Bump mapping: tilt the normal against the gradient of the height field
-    vec2 du = vec2(1.0 / float(textureSize(uTexture, 0).x), 0.0);
-    vec2 dv = vec2(0.0, 1.0 / float(textureSize(uTexture, 0).y));
-    float dhdu = (height(vTexCoord + du) - height(vTexCoord - du)) * 0.5;
-    float dhdv = (height(vTexCoord + dv) - height(vTexCoord - dv)) * 0.5;
-    n = normalize(vec3(-bumpScale * dhdu, -bumpScale * dhdv, 1.0));
-    baseColor = texture(uTexture, vTexCoord).rgb;
-  } else {
-    // Normal mapping: the texture stores the tangent-space normal in [0, 1]
-    n = normalize(texture(uTexture, vTexCoord).rgb * 2.0 - 1.0);
-    baseColor = vec3(0.85, 0.65, 0.3);
-  }
-  if (uIsSun == 1) {
-    vec3 sunTex = texture(uTexture, vTexCoord).rgb;
-    // Emissive glow so the sun is bright all around and never self-shadows
-    fragColor = vec4(sunTex * vec3(1.4, 1.15, 0.8) + vec3(0.4, 0.25, 0.05), 1.0);
+  if (!gl_FrontFacing) {                 // the inside of an opened pyramid glows
+    fragColor = vec4(baseColor * 0.2 + uGlow * 1.5, 1.0);
     return;
   }
 
-  vec3 lightcolor = vec3(1.0, 1.0, 1.0) * uLightIntensity;
-  vec3 Ka = (0.1 + 0.1 * uLightIntensity) * baseColor;
-  vec3 Kd = 0.8 * baseColor * lightcolor;
-  vec3 Ks = vec3(0.5) * lightcolor;
-  float shininess = 32.0;
-
   N = normalize(TBN * n);
-  vec3 L = normalize(uLightPos - vPosition);
-  vec3 V = normalize(-vPosition);
   vec3 R = reflect(-L, N);
+  float lit = shadow();
+  float diff = max(dot(N, L), 0.0) * lit;
+  float spec = pow(max(dot(V, R), 0.0), 32.0) * lit;
 
-  float diff = max(dot(N, L), 0.0);
-  float spec = pow(max(dot(V, R), 0.0), shininess);
-
-  fragColor = vec4(Ka + Kd * diff + Ks * spec, 1.0);
+  vec3 color = baseColor * uAmbient + 0.8 * baseColor * uSunColor * diff + 0.4 * uSunColor * spec;
+  vec3 Lr = normalize(uReflPos - vWorld);      // light arriving from the pond
+  color += 0.9 * baseColor * uReflColor * max(dot(N, Lr), 0.0);
+  fragColor = vec4(color + uGlow, 1.0);
 }
+`;
+
+// Shadow pass: only needs positions, we keep the depth
+const DEPTH_VERTEX = `#version 300 es
+in vec3 aPosition;
+uniform mat4 uModel, uLightVP;
+void main() { gl_Position = uLightVP * uModel * vec4(aPosition, 1.0); }
+`;
+const DEPTH_FRAGMENT = `#version 300 es
+precision mediump float;
+out vec4 c;
+void main() { c = vec4(1.0); }
+`;
+
+// Stars: soft glowing round points
+const POINT_VERTEX = `#version 300 es
+in vec3 aPos;
+in vec3 aInfo;                  // x = size in world units, y = brightness, z = 0 gold .. 1 white
+uniform mat4 uViewProj;
+uniform float uPixelScale;
+out vec2 vInfo;
+void main() {
+  gl_Position = uViewProj * vec4(aPos, 1.0);
+  gl_PointSize = max(1.0, aInfo.x * uPixelScale / gl_Position.w);
+  vInfo = aInfo.yz;
+}
+`;
+const POINT_FRAGMENT = `#version 300 es
+precision mediump float;
+in vec2 vInfo;
+uniform vec3 uGold, uWhite;
+out vec4 fragColor;
+void main() {
+  float r = length(gl_PointCoord - 0.5) * 2.0;
+  float a = exp(-r * r * 4.0) * vInfo.x * step(r, 1.0);
+  fragColor = vec4(mix(uGold, uWhite, vInfo.y) * a, a);
+}
+`;
+
+// Constellation lines and light beams
+const LINE_VERTEX = `#version 300 es
+in vec3 aPos;
+uniform mat4 uViewProj;
+void main() { gl_Position = uViewProj * vec4(aPos, 1.0); }
+`;
+const LINE_FRAGMENT = `#version 300 es
+precision mediump float;
+uniform vec4 uColor;
+out vec4 fragColor;
+void main() { fragColor = uColor; }
 `;
 
 // WebGL setup
 const canvas = document.getElementById("glcanvas");
-const gl = canvas.getContext("webgl2");
+const gl = canvas.getContext("webgl2", { antialias: true });
+if (!gl) document.body.insertAdjacentHTML("beforeend", "<h2 style='position:fixed;top:40%;left:30%'>WebGL2 is not available</h2>");
+
+const ATTRIBUTES = { aPosition: 0, aNormal: 1, aTexCoord: 2, aTangent: 3, aPos: 0, aInfo: 1 };
 
 function compile(type, source) {
   const shader = gl.createShader(type);
@@ -112,48 +198,27 @@ function compile(type, source) {
   return shader;
 }
 
-const ATTRIBUTES = { aPosition: 0, aNormal: 1, aTexCoord: 2, aTangent: 3 };
-
+// Returns { program, u } where u holds every uniform location by name
 function createProgram(vsSource, fsSource) {
-  const prog = gl.createProgram();
-  gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSource));
-  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSource));
-  for (const name in ATTRIBUTES) gl.bindAttribLocation(prog, ATTRIBUTES[name], name);
-  gl.linkProgram(prog);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
-  return prog;
-}
-
-// Shader editors
-const vertEditor = document.getElementById("vertEditor");
-const fragEditor = document.getElementById("fragEditor");
-const shaderError = document.getElementById("shaderError");
-vertEditor.value = VERTEX_SHADER;
-fragEditor.value = FRAGMENT_SHADER;
-
-let program, uModelView, uProjection, uLightPos, uMapping, uIsSun, uLightIntensity;
-
-function updateProgram() {
-  try {
-    const prog = createProgram(vertEditor.value, fragEditor.value);
-    gl.deleteProgram(program);
-    program = prog;
-    gl.useProgram(program);
-    uModelView = gl.getUniformLocation(program, "uModelView");
-    uProjection = gl.getUniformLocation(program, "uProjection");
-    uLightPos = gl.getUniformLocation(program, "uLightPos");
-    uMapping = gl.getUniformLocation(program, "uMapping");
-    uIsSun = gl.getUniformLocation(program, "uIsSun");
-    uLightIntensity = gl.getUniformLocation(program, "uLightIntensity");
-    gl.uniform1i(gl.getUniformLocation(program, "uTexture"), 0);
-    shaderError.textContent = "";
-  } catch (e) {
-    shaderError.textContent = e.message.replace(/\0/g, "");
+  const program = gl.createProgram();
+  gl.attachShader(program, compile(gl.VERTEX_SHADER, vsSource));
+  gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fsSource));
+  for (const name in ATTRIBUTES) gl.bindAttribLocation(program, ATTRIBUTES[name], name);
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  const u = {};
+  const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < count; i++) {
+    const name = gl.getActiveUniform(program, i).name;
+    u[name] = gl.getUniformLocation(program, name);
   }
+  return { program, u };
 }
-updateProgram();
-vertEditor.addEventListener("input", updateProgram);
-fragEditor.addEventListener("input", updateProgram);
+
+const lit = createProgram(VERTEX_SHADER, FRAGMENT_SHADER);
+const depthProg = createProgram(DEPTH_VERTEX, DEPTH_FRAGMENT);
+const pointProg = createProgram(POINT_VERTEX, POINT_FRAGMENT);
+const lineProg = createProgram(LINE_VERTEX, LINE_FRAGMENT);
 
 function bindAttribute(name, data, size) {
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -174,20 +239,14 @@ function createMesh({ positions, normals, tangents, texCoords, indices }) {
   return { vao, count: indices.length };
 }
 
-const pyramidMesh = createMesh(createPyramid());
-const canyonMesh = createMesh(createCube());
-const rockMesh = createMesh(createSphere());
-const sunMesh = createMesh(createSphere());
-
-function loadTexture(url, color = [128, 128, 255, 255]) {
+function loadTexture(url) {
   const texture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, texture);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(color));
-
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([200, 180, 150, 255]));
   const image = new Image();
   image.onload = () => {
     gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);  // images start at the top row, texture coordinates at the bottom
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
@@ -196,198 +255,579 @@ function loadTexture(url, color = [128, 128, 255, 255]) {
   return texture;
 }
 
-const sandBrickTexture = loadTexture("sandBrick.jpg");
-const canyonTexture = loadTexture("canyonStone.avif");
-const sunTexture = loadTexture("sun.jpg", [255, 255, 255, 255]);
+const MESHES = {
+  pyramid: createMesh(createPyramid()),
+  cube: createMesh(createCube()),
+  sphere: createMesh(createSphere(32))
+};
+const TEXTURES = { sand: loadTexture(TEXTURE_DATA.sand), stone: loadTexture(TEXTURE_DATA.stone), sun: loadTexture(TEXTURE_DATA.sun) };
 
-const BUMP_MAPPING = 0, NORMAL_MAPPING = 1;
-const objects = [
-  { name: "pyramid1", mesh: pyramidMesh, texture: sandBrickTexture, mapping: BUMP_MAPPING, offset: [-1.5, -1.5, 0], scene: 3 },
-  { name: "pyramid2", mesh: pyramidMesh, texture: sandBrickTexture, mapping: BUMP_MAPPING, offset: [1.5, -1.5, 0], scene: 3 },
-  { name: "canyon1", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-3.75, 0, 0], scene: 3 },
-  { name: "canyon2", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [3.75, 0, 0], scene: 3 },
-  { name: "canyon3", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-4, 0, 0], scene: 3 },
-  { name: "canyon4", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [4, 0, 0], scene: 3 },
-  { name: "canyon5", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-4, -1, -0.25], scene: 3 },
-  { name: "canyon6", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [4, -1, -1], scene: 3 },
-  { name: "canyon7", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-3, -1, 1], scene: 3 },
-  { name: "canyon8", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [3, -1, 1], scene: 3 },
-  { name: "canyon9", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [-3, 2, -1], scene: 3 },
-  { name: "canyon10", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [3, 2, -1], scene: 3 },
-  { name: "rock1", mesh: rockMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [0, -1, 0], scene: 3 },
-  { name: "rock2", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [0, -1.5, 0], scene: 3 },
-  { name: "ground", mesh: canyonMesh, texture: canyonTexture, mapping: BUMP_MAPPING, offset: [0, -3, 0], scene: 3 },
-  { name: "sun", mesh: sunMesh, texture: sunTexture, mapping: BUMP_MAPPING, offset: [Math.sin(0) * 3, Math.cos(0) * 2, -5], scene: 3 },
-];
+// Shadow map: a depth texture rendered from the sun
+const SHADOW_SIZE = 1024;
+const shadowTexture = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, shadowTexture);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+const shadowFbo = gl.createFramebuffer();
+gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
+gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadowTexture, 0);
+gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+// A dynamic buffer used for stars (points) and for lines
+const dynamicVao = gl.createVertexArray();
+const dynamicBuffer = gl.createBuffer();
+gl.bindVertexArray(dynamicVao);
+gl.bindBuffer(gl.ARRAY_BUFFER, dynamicBuffer);
+gl.bufferData(gl.ARRAY_BUFFER, 4096 * 6 * 4, gl.DYNAMIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.enableVertexAttribArray(1);
+gl.bindVertexArray(null);
 
 gl.enable(gl.DEPTH_TEST);
-gl.clearColor(0, 0, 0, 1);
-const projection = perspective(Math.PI / 4, canvas.width / canvas.height, 0.1, 100);
-let lightWorld = [0, 2, 0];
-let currentScene = 3;
 
-// Interactive controls
-let pitch = 0, yaw = -0.5;      // mouse drag
-let camX = 0, camY = 0, camZ = -7;      // arrow keys, w, s
-let sliderAngle = 0, timeAngle = 0;     // degrees
-let spinning = false, spinAngle = 0;    // Start/Stop button
+// Game state
+const FOV = Math.PI / 4;
+const HORIZON_NIGHT = -0.4;     // sun below this height = night
+const SUN_SPEED = 6.5;          // how fast the sun can follow the pointer (units / second)
+// Difficulty: one value per level (Desert, Oasis, Canyon, Storm, Sky)
+const OPEN_TIMES = [2, 2.5, 3, 3.5, 4];          // seconds of light a pyramid needs before it opens
+const LIGHT_SHARE = [0.4, 0.4, 0.6, 0.6, 0.6];   // how much of the pyramid the light must reach
+const DAY_TIMES = [75, 90, 100, 110, 130];       // seconds of daylight before the sun sets by itself
+const CLOUD_COUNT = [0, 0, 0, 6, 0];             // clouds (drawn with the fluid) only exist in the Storm
+const sealTime = () => OPEN_TIMES[S.level];
+const WIN_FRACTION = 0.8;       // share of the stars that must reach their slots
 
-// let mouseDown = false, lastX, lastY;
-// canvas.addEventListener("mousedown", e => { mouseDown = true; lastX = e.clientX; lastY = e.clientY; });
-// window.addEventListener("mouseup", () => mouseDown = false);
-// window.addEventListener("mousemove", e => {
-//   if (!mouseDown) return;
-//   yaw += (e.clientX - lastX) * 0.01;
-//   pitch += (e.clientY - lastY) * 0.01;
-//   lastX = e.clientX; lastY = e.clientY;
-// });
-canvas.addEventListener("pointerdown", e => canvas.setPointerCapture(e.pointerId));
-canvas.addEventListener("pointermove", e => {
-  if (!canvas.hasPointerCapture(e.pointerId)) return;
-  yaw -= e.movementX * 0.01;
-  pitch = Math.min(1.4, Math.max(-0.2, pitch + e.movementY * 0.01));
+const flock = new Flock();
+const S = {
+  state: "title",               // title | day | night | result
+  level: 0, spec: null,
+  objects: [], pyramids: [], groundMesh: null, water: null,
+  sun: { x: 0, y: 4, tx: 0, ty: 4, speed: 0 },
+  nightT: 0, nightClock: 0, winT: 0, won: false, finale: false,
+  slots: [], cons: null, total: 0, clouds: [], beams: [],
+  restored: [], time: 0, sunI: 1, cover: 0, wind: [0, 0],
+  camYaw: 0, camPitch: 0, camZoom: 0, keyNight: false, message: ""
+};
+const groundCache = {};
+const bgStars = Array.from({ length: 380 }, () => [(Math.random() - 0.5) * 38, 0.5 + Math.random() * 13.5, -12, 0.12 + Math.random() * 0.14, Math.random() * 6]);
+
+// Camera
+let view, projection, viewProj, eye;
+
+function updateCamera() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const w = Math.floor(canvas.clientWidth * dpr), h = Math.floor(canvas.clientHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  const cam = S.spec.camera;
+  const aspect = canvas.width / canvas.height;
+  const yaw = cam.yaw + S.camYaw, pitch = cam.pitch + S.camPitch;
+  const dist = (cam.dist + S.camZoom) * Math.max(1, Math.min(2, 1.6 / aspect));   // narrow windows: step back so the whole sky still fits
+  eye = [cam.target[0] + dist * Math.sin(yaw) * Math.cos(pitch), cam.target[1] + dist * Math.sin(pitch), cam.target[2] + dist * Math.cos(yaw) * Math.cos(pitch)];
+  view = lookAt(eye, cam.target);
+  projection = perspective(FOV, canvas.width / canvas.height, 0.1, 100);
+  viewProj = multiply(projection, view);
+}
+
+// world point -> screen: u, v in 0..1 (v up) plus w (> 0 means in front of the camera)
+function project(p) {
+  const c = transformVec4(viewProj, [p[0], p[1], p[2], 1]);
+  return { u: c[0] / c[3] * 0.5 + 0.5, v: c[1] / c[3] * 0.5 + 0.5, w: c[3] };
+}
+
+// pointer position on screen -> point on the plane the sun slides on (z = SUN_Z)
+function pointerToSun(e) {
+  const rect = canvas.getBoundingClientRect();
+  const nx = (e.clientX - rect.left) / rect.width * 2 - 1, ny = 1 - (e.clientY - rect.top) / rect.height * 2;
+  const inv = invert(viewProj);
+  const near = transformVec4(inv, [nx, ny, -1, 1]), far = transformVec4(inv, [nx, ny, 1, 1]);
+  const a = near.slice(0, 3).map(v => v / near[3]), b = far.slice(0, 3).map(v => v / far[3]);
+  const t = (SUN_Z - a[2]) / (b[2] - a[2]);
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+}
+
+// Light blocking tests (the game rules use these; the shadow map is only for looks)
+// Does the segment a->b cross the unit cube [-1,1]^3 (in the object's own space)?
+function segmentHitsCube(a, b) {
+  let t0 = 0, t1 = 1;
+  for (let k = 0; k < 3; k++) {
+    const d = b[k] - a[k];
+    if (Math.abs(d) < 1e-9) { if (Math.abs(a[k]) > 1) return false; continue; }
+    let ta = (-1 - a[k]) / d, tb = (1 - a[k]) / d;
+    if (ta > tb) [ta, tb] = [tb, ta];
+    t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+    if (t0 > t1) return false;
+  }
+  return true;
+}
+
+// ... or the unit sphere
+function segmentHitsSphere(a, b) {
+  const d = v3sub(b, a), c = v3dot(a, a) - 1;
+  if (c < 0) return true;
+  const B = v3dot(a, d), A = v3dot(d, d), disc = B * B - A * c;
+  if (disc < 0) return false;
+  const t = (-B - Math.sqrt(disc)) / A;
+  return t >= 0 && t <= 1;
+}
+
+function lightBlocked(p0, p1) {
+  for (const o of S.objects) {
+    if (!o.occluder) continue;
+    const a = transformPoint(o.inv, p0), b = transformPoint(o.inv, p1);
+    if (o.mesh === "sphere" ? segmentHitsSphere(a, b) : segmentHitsCube(a, b)) return true;
+  }
+  return false;
+}
+
+const sunWorld = () => [S.sun.x, S.sun.y, SUN_Z];
+
+// If the sun's reflection in the water can reach point p, return the spot on the water it bounces from
+function reflectionPoint(p) {
+  const w = S.water;
+  if (!w || S.sun.y <= w.y) return null;
+  const mirror = [S.sun.x, 2 * w.y - S.sun.y, SUN_Z];      // the sun's mirror image under the water
+  if (p[1] <= w.y) return null;
+  const t = (w.y - p[1]) / (mirror[1] - p[1]);
+  const hit = v3add(p, v3scale(v3sub(mirror, p), t));
+  if (Math.hypot(hit[0] - w.cx, hit[2] - w.cz) > w.r) return null;      // outside the round pond
+  if (lightBlocked(p, hit) || lightBlocked(hit, sunWorld())) return null;
+  return hit;
+}
+
+// Loading a level
+const badgeBox = document.getElementById("badges");
+
+function loadLevel(index) {
+  const spec = LEVELS[index], built = spec.build();
+  S.level = index; S.spec = spec;
+  S.objects = built.objects.map(o => ({ ...o, inv: invert(o.model), axisLen: [0, 1, 2].map(k => Math.hypot(o.model[k * 4], o.model[k * 4 + 1], o.model[k * 4 + 2])) }));
+
+  S.pyramids = built.pyramids.map((p, i) => {
+    const w = p.size * 1.6, h = p.size * 1.4, [x, , z] = p.pos;
+    return {
+      ...p, index: i, w, h, progress: 0, open: false, openTime: 0, locked: false,
+      model: multiply(translate(x, h / 2, z), scale(w, h, w)),
+      samples: [[x, h * 0.8, z], [x + 0.18 * w, h * 0.45, z + 0.18 * w], [x - 0.18 * w, h * 0.45, z + 0.18 * w], [x + 0.18 * w, h * 0.45, z - 0.18 * w], [x - 0.18 * w, h * 0.45, z - 0.18 * w]]
+    };
+  });
+
+  if (!groundCache[index]) groundCache[index] = createMesh(createGround(60, 120, spec.ground, 24));
+  S.groundMesh = groundCache[index];
+  S.water = spec.water ? { ...spec.water, mesh: createMesh(createDisc(spec.water.cx, spec.water.cz, spec.water.r, spec.water.y)) } : null;
+
+  S.total = spec.finale ? built.flocks.reduce((n, f) => n + f.n, 0) : built.pyramids.reduce((n, p) => n + p.boids, 0);
+  S.cons = buildSlots(spec.constellation, S.total);
+  S.slots = S.cons.slots;
+
+  flock.reset();
+  if (spec.finale) built.flocks.forEach((f, i) => flock.spawnWandering(f.home, f.n, i));
+
+  S.sun = { x: spec.sunStart[0], y: spec.sunStart[1], tx: spec.sunStart[0], ty: spec.sunStart[1], speed: 0 };
+  S.nightT = 0; S.nightClock = 0; S.winT = 0; S.won = false; S.finale = false; S.beams = []; S.keyNight = false;
+  S.clouds = Array.from({ length: CLOUD_COUNT[index] }, (_, i) => ({ x: -9 + i * 18 / CLOUD_COUNT[index] + Math.random() * 2, y: 2.5 + Math.random() * 3.5, r: 2.4 + Math.random() * 0.8, dens: 1 }));   // big storm clouds
+  S.dayClock = 0;
+  S.camYaw = 0; S.camPitch = 0; S.camZoom = 0; S.cover = 0; S.wind = [0, 0]; S.sunI = 1;
+
+  badgeBox.innerHTML = "";
+  S.pyramids.forEach(p => { if (p.order !== undefined) { p.badge = document.createElement("div"); p.badge.className = "badge"; p.badge.textContent = ["I", "II", "III"][p.order]; badgeBox.appendChild(p.badge); } });
+  document.getElementById("fluidcanvas").style.display = spec.storm ? "" : "none";   // the fluid is only used in the Storm
+  document.getElementById("fluidcanvas").classList.toggle("storm", !!spec.storm);   // storm: the fluid darkens the scene instead of glowing
+  config.DENSITY_DISSIPATION = 0.3; config.VELOCITY_DISSIPATION = 1.2; config.CURL = 6;    // clouds linger and swirl slowly
+  config.SHADING = false; config.BLOOM = false;   // library settings: shading and bloom make the fluid look shiny
+  updateKeywords();
+  clearFluid();
+  hide(resultPanel);
+}
+
+// Input
+let dragging = false;
+canvas.addEventListener("pointerdown", e => {
+  if (S.state !== "day") return;
+  dragging = true; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = "grabbing";
+  [S.sun.tx, S.sun.ty] = pointerToSun(e);
 });
+canvas.addEventListener("pointermove", e => { if (dragging) [S.sun.tx, S.sun.ty] = pointerToSun(e); });
+canvas.addEventListener("pointerup", () => { dragging = false; canvas.style.cursor = "grab"; });
 
 document.addEventListener("keydown", e => {
-  if (e.target === vertEditor || e.target === fragEditor) return;
-  const step = 0.2;
-  switch (e.key) {
-    case "ArrowUp":
-      camY -= step;
-      if (camY < -2) camY = -2;
-      break;
-    case "ArrowDown":
-      camY += step;
-      if (camY > 1) camY = 1;
-      break;
-    case "ArrowLeft":
-      camX += step;
-      if (camX > 2) camX = 2;
-      break;
-    case "ArrowRight":
-      camX -= step;
-      if (camX < -2) camX = -2;
-      break;
-    case "w":
-      camZ += step;
-      if (camZ > -5) camZ = -5;
-      break;
-    case "s":
-      camZ -= step;
-      if (camZ < -9) camZ = -9;
-      break;
-    case "a":
-      currentScene--;
-      if (currentScene < 3) camZ = 3; // locked at canyon temporrily
-      break;
-    case "d":
-      currentScene++;
-      if (currentScene > 3) currentScene = 3; // locked at canyon temporrily
-      break;
+  const step = 0.04;
+  switch (e.key.toLowerCase()) {
+    case "n": if (S.state === "day") S.keyNight = true; break;
+    case "r": if (S.state !== "title") { loadLevel(S.level); S.state = "day"; } break;
+    case "enter": case " ": if (S.state === "title") startGame(); else if (S.state === "result" && S.winT > 1) resultButton.click(); break;
+    case "arrowleft": S.camYaw -= step; break;
+    case "arrowright": S.camYaw += step; break;
+    case "arrowup": S.camPitch = Math.min(0.3, S.camPitch + step); break;
+    case "arrowdown": S.camPitch = Math.max(-0.2, S.camPitch - step); break;
+    case "w": S.camZoom = Math.max(-3, S.camZoom - 0.3); break;
+    case "s": S.camZoom = Math.min(4, S.camZoom + 0.3); break;
+    case "1": case "2": case "3": case "4": case "5": if (S.state !== "title") { loadLevel(Number(e.key) - 1); S.state = "day"; } break;   // shortcut for testing
     default: return;
   }
   e.preventDefault();
 });
 
-const axisSelect = document.getElementById("axisSelect");
-document.getElementById("slider").addEventListener("input", e => {
-  sliderAngle = Number(e.target.value);
-  document.getElementById("sliderValue").textContent = sliderAngle;
-});
-document.getElementById("daySlider").addEventListener("input", e => {
-  timeAngle = Number(e.target.value);
-  document.getElementById("daySliderValue").textContent = timeAngle;
-});
-document.getElementById("spinButton").addEventListener("click", () => spinning = !spinning);
-document.getElementById("resetButton").addEventListener("click", () => {
-  timeAngle = 0;
-  document.getElementById("daySlider").value = timeAngle;
-  document.getElementById("daySliderValue").textContent = timeAngle;
-  camX = 0, camY = 0, camZ = -7;
-  pitch = 0, yaw = -0.5;
-  if (spinning == true) {
-    spinning = !spinning;
-  }
-});
+// Screens
+const $ = id => document.getElementById(id);
+const startScreen = $("startScreen"), resultPanel = $("resultPanel"), resultButton = $("resultButton");
+const hide = el => el.classList.add("hidden"), show = el => el.classList.remove("hidden");
 
-// Render loop
-let lastTime = 0;
-function render(time) {
-  const t = time / 1000;
-  if (spinning) spinAngle += t - lastTime;
-  lastTime = t;
-  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+function startGame() { hide(startScreen); S.restored = []; loadLevel(0); S.state = "day"; }
+$("startButton").addEventListener("click", startGame);
 
-  lightWorld = [Math.sin(timeAngle/230) * 4, Math.cos(timeAngle/230) * 2 - 1, -5];
-  // Normalize sun elevation: -1 (midnight) to +1 (noon)
-  const sunHeight = Math.max(-1, Math.min(1, lightWorld[1] / 2));
-
-  // Sky color palettes: Night -> Sunset -> Day
-  const nightSky  = [0.03, 0.05, 0.12];
-  const sunsetSky = [0.85, 0.42, 0.22];
-  const daySky    = [0.45, 0.72, 0.95];
-
-  let skyR, skyG, skyB;
-  if (sunHeight >= 0) {
-    // Blend Sunset (0) -> Day (+1)
-    const f = Math.pow(sunHeight, 0.6);
-    skyR = sunsetSky[0] + (daySky[0] - sunsetSky[0]) * f;
-    skyG = sunsetSky[1] + (daySky[1] - sunsetSky[1]) * f;
-    skyB = sunsetSky[2] + (daySky[2] - sunsetSky[2]) * f;
-  } else {
-    // Blend Night (-1) -> Sunset (0)
-    const f = Math.max(0, 1 + sunHeight * 1.5);
-    skyR = nightSky[0] + (sunsetSky[0] - nightSky[0]) * f;
-    skyG = nightSky[1] + (sunsetSky[1] - nightSky[1]) * f;
-    skyB = nightSky[2] + (sunsetSky[2] - nightSky[2]) * f;
-  }
-  gl.clearColor(skyR, skyG, skyB, 1.0);
-  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  // Smoothly dim sunlight as the sun dips below the horizon
-  const intensity = Math.max(0.05, Math.min(1.0, (sunHeight + 0.2) / 0.5));
-  gl.uniform1f(uLightIntensity, intensity);
-
-  const cameraOrbit = multiply(rotateX(pitch), rotateY(-yaw-.5));
-  const view = multiply(translate(camX, camY, camZ), cameraOrbit);
-  gl.uniformMatrix4fv(uProjection, false, projection);
-  gl.uniform3fv(uLightPos, transformPoint(view, lightWorld));
-
-  // const axisRotation = ROTATE[axisSelect.value](sliderAngle * Math.PI / 180 + spinAngle);
-  // const rotation = multiply(multiply(rotateY(yaw), rotateX(pitch)), axisRotation);
-
-  // const rotation = multiply(multiply(rotateY(0), rotateX(0)), axisRotation);
-  const rotation = ROTATE[axisSelect.value](sliderAngle * Math.PI / 180 + spinAngle);
-
-  gl.activeTexture(gl.TEXTURE0);
-  for (const { name, mesh, texture, mapping, offset, scene } of objects) {
-    gl.uniform1i(uIsSun, 0);
-    if (currentScene == scene) {
-      if(name === "canyon1" || name === "canyon2") {
-        gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(1, 4, 5)))));
-      } else if(name === "canyon3" || name === "canyon4") {
-        gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(multiply(rotation, rotateY(0.2)), scale(1, 3, 2)))));
-      } else if(name === "canyon5" || name === "canyon6") {
-        gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(multiply(rotation, multiply(rotateY(-0.3), rotateX(0.25))), scale(1, 1, 2)))));
-      } else if(name === "canyon7" || name === "canyon8" || name === "canyon9" || name === "canyon10") {
-        gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(scale(0.5, 1, 3.5), multiply(rotation, rotateZ(0.75))))));
-      } else if(name === "rock1") {
-        gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(0.5, 0.5, 0.5)))));
-      } else if(name === "rock2") {
-        gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(0.5, 0.5, 0.5)))));
-      } else if(name === "ground") {
-        gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), multiply(rotation, scale(5, 1, 5)))));
-      } else if(name === "sun") {
-        gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...lightWorld), multiply(rotation, scale(0.25, 0.25, 0.25)))));
-        gl.uniform1i(uIsSun, 1);
-      } else {
-        gl.uniformMatrix4fv(uModelView, false, multiply(view, multiply(translate(...offset), rotation)));
-      }
-    }
-    gl.uniform1i(uMapping, mapping);
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.bindVertexArray(mesh.vao);
-    gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
-  }
-  requestAnimationFrame(render);
+function showResult(title, text, button, onClick) {
+  $("resultTitle").textContent = title; $("resultText").textContent = text;
+  resultButton.textContent = button; resultButton.onclick = onClick;
+  show(resultPanel);
 }
-requestAnimationFrame(render);
+
+// Fluid helpers (splat comes from the fluid library)
+function fluidAt(p, dx, dy, r, g, b) {
+  if (!S.spec.storm) return;
+  const s = project(p);
+  if (s.w > 0) splat(s.u, s.v, dx, dy, { r, g, b });
+}
+
+// Update
+function windAt(pos) {
+  if (!S.spec.storm) return [0, 0, 0];
+  return [S.wind[0] * (1 + 0.5 * Math.sin(pos[1] * 1.3 + S.time * 2)), 0.5 * Math.sin(S.time * 1.7 + pos[0]), 0];
+}
+
+function updateSun(dt) {
+  const sun = S.sun;
+  const dx = sun.tx - sun.x, dy = sun.ty - sun.y, d = Math.hypot(dx, dy);
+  const step = Math.min(d, SUN_SPEED * dt);
+  if (d > 0) { sun.x += dx / d * step; sun.y += dy / d * step; }
+  sun.x = Math.max(SUN_BOUNDS.xMin, Math.min(SUN_BOUNDS.xMax, sun.x));
+  sun.y = Math.max(SUN_BOUNDS.yMin, Math.min(SUN_BOUNDS.yMax, sun.y));
+  sun.speed = step / dt;
+}
+
+function updateClouds(dt) {
+  S.wind = S.spec.storm ? [1.1 + 0.9 * Math.sin(S.time * 0.5) + 0.5 * Math.sin(S.time * 1.9), 0] : [0.5, 0];
+  S.cover = 0;
+  for (const c of S.clouds) {
+    c.x += S.wind[0] * 0.2 * dt;                // slow drift
+    const d = Math.hypot(S.sun.x - c.x, S.sun.y - c.y);
+    if (d < c.r) S.cover = Math.max(S.cover, Math.min(1, c.dens * (1 - d / c.r) * 2.5));
+    if (d < c.r * 1.1 && S.sun.speed < 0.7) c.dens = Math.max(0, c.dens - 0.12 * dt);   // a steady sun burns the cloud away
+    if (c.x > 12) { c.x = -12; c.y = 2 + Math.random() * 4; c.dens = 1; }
+    // draw the cloud as grey dye in the fluid
+    config.SPLAT_RADIUS = 0.6;
+    for (const side of [-0.5, 0, 0.5]) fluidAt([c.x + side * c.r, c.y, SUN_Z + 1], S.wind[0] * 8, 0, 0.012 * c.dens, 0.012 * c.dens, 0.012 * c.dens);   // dense dye = dark cloud (see the CSS)
+    config.SPLAT_RADIUS = 0.1;
+  }
+  // wind: push the fluid around a little so it visibly swirls (storm only)
+  if (S.spec.storm) fluidAt([(Math.random() - 0.5) * 16, 2 + Math.random() * 6, SUN_Z + 1], S.wind[0] * 12, (Math.random() - 0.5) * 20, 0, 0, 0);
+}
+
+function updatePyramids(dt, sunPos) {
+  S.beams = [];
+  for (const p of S.pyramids) {
+    p.reflShare = 0;
+    p.locked = p.order !== undefined && S.pyramids.some(q => q.order !== undefined && q.order < p.order && !q.open);
+    if (p.open) continue;
+    let reached = 0, viaWater = 0, hitSum = [0, 0, 0];
+    for (const s of p.samples) {
+      if (!lightBlocked(s, sunPos)) { reached++; continue; }
+      const hit = reflectionPoint(s);
+      if (hit) { reached++; viaWater++; hitSum = v3add(hitSum, hit); if (S.beams.length < 12) S.beams.push([hit, s]); }
+    }
+    p.reflShare = viaWater / p.samples.length;                       // how much of the pyramid the pond is lighting
+    p.reflHit = viaWater ? v3scale(hitSum, 1 / viaWater) : [0, 0, 0];   // the spot on the pond the light comes from
+    const lighting = S.sunI > 0.5 && reached / p.samples.length >= LIGHT_SHARE[S.level] && !p.locked;
+    p.progress = lighting ? p.progress + dt : Math.max(0, p.progress - dt * 1.2);
+    if (p.progress >= sealTime()) openPyramid(p);
+  }
+}
+
+function openPyramid(p) {
+  p.open = true; p.openTime = S.time;
+  const apex = [p.pos[0], p.h * 0.8, p.pos[2]];
+  flock.spawnBurst(apex, p.boids, p.index, p.emitDir || [0, 1, 0], !!S.spec.driftingStars);
+}
+
+function beginNight() {
+  S.state = "night"; S.nightClock = 0; dragging = false;
+  S.sun.tx = S.sun.x; S.sun.ty = -4;       // the sun sets
+  flock.beginNight(S.slots);
+}
+
+function finishNight() {
+  const settled = flock.count("settled"), need = Math.ceil(S.total * WIN_FRACTION);
+  S.state = "result"; S.winT = 0;
+  if (settled >= need) {
+    S.won = true;
+    if (!S.restored.includes(S.spec.constellation.shape)) S.restored.push(S.spec.constellation.shape);
+    S.finale = !!S.spec.finale;
+    const last = S.level === LEVELS.length - 1;
+    setTimeout(() => showResult(S.cons.name + " restored", S.spec.story + `  (${settled} of ${S.total} stars)`,
+      last ? "Play again" : "Next level", () => { if (last) startGame(); else { loadLevel(S.level + 1); S.state = "day"; } }), S.finale ? 4500 : 2200);
+  } else {
+    S.won = false;
+    const why = flock.boids.length === 0 ? "No pyramid was opened." : `Only ${settled} of ${S.total} stars reached the sky. Open every pyramid and press N when all the stars are free.`;
+    setTimeout(() => showResult("The sky stays dark", why, "Try again", () => { loadLevel(S.level); S.state = "day"; }), 1800);
+  }
+}
+
+function update(dt) {
+  S.time += dt;
+  const sunPos = sunWorld();
+
+  if (S.state === "day") {
+    S.dayClock += dt;
+    const left = DAY_TIMES[S.level] - S.dayClock;
+    if (left < 15) S.sun.ty = Math.min(S.sun.ty, 7.5 * Math.max(0, left) / 15 - 1.5);   // the last 15 seconds: sunset
+    if (left <= 0) S.keyNight = true;
+    updateSun(dt);
+    updateClouds(dt);
+    S.sunI = Math.max(0, Math.min(1, (S.sun.y + 0.2) / 2)) * (1 - S.cover);
+    updatePyramids(dt, sunPos);
+    if (S.keyNight || S.sun.y < HORIZON_NIGHT) beginNight();
+  } else if (S.state === "night") {
+    updateSun(dt);
+    S.nightT = Math.min(1, S.nightT + dt / 2.5);
+    S.nightClock += dt;
+    S.sunI = 0;
+    const flying = flock.count("night");
+    if ((S.nightClock > 3 && flying === 0) || S.nightClock > 18) finishNight();
+  } else if (S.state === "result") {
+    S.winT += dt;
+    S.sunI = 0;
+  }
+
+  if (S.state !== "title") {
+    flock.update(dt, {
+      attractor: [S.sun.x, S.sun.y, SUN_Z + 1], time: S.time, obstacles: S.objects.filter(o => o.obstacle),
+      groundHeight: S.spec.ground, water: S.water ? { center: S.water.center, radius: S.water.radius } : null,
+      windAt, slots: S.slots, driftTo: S.spec.driftingStars ? [0, 6, SLOT_Z] : null
+    });
+  }
+
+}
+
+// Drawing
+function mixColor(a, b, t) { return a.map((v, i) => v + (b[i] - v) * t); }
+
+function skyColor() {
+  const h = S.sun.y;
+  let c = mixColor(PALETTE.skyNight, PALETTE.skyDusk, smoothstep(-1.5, 0.8, h));
+  c = mixColor(c, PALETTE.skyDay, smoothstep(1.2, 4.5, h));
+  c = mixColor(c, PALETTE.skyDay.map(v => v * 0.5), S.cover * 0.6);          // storm clouds darken the sky
+  return mixColor(c, PALETTE.skyNight, S.nightT);
+}
+
+function drawMesh(mesh, model) {
+  gl.uniformMatrix4fv(lit.u.uModel, false, model);
+  gl.bindVertexArray(mesh.vao);
+  gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
+}
+
+function setMaterial(texture, tint, glow = [0, 0, 0], texScale = [1, 1], mode = 0, clipY = 1e9) {
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.uniform3fv(lit.u.uTint, tint);
+  gl.uniform3fv(lit.u.uGlow, glow);
+  gl.uniform2fv(lit.u.uTexScale, texScale);
+  gl.uniform1i(lit.u.uMode, mode);
+  gl.uniform1f(lit.u.uClipY, clipY);
+}
+
+function pyramidGlow(p) {
+  if (p.open) return PALETTE.star.map(v => v * (0.35 + 0.65 * Math.exp(-(S.time - p.openTime) * 1.2)));
+  return PALETTE.star.map(v => v * 0.5 * p.progress / sealTime());
+}
+
+function drawShadowMap(lightVP) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
+  gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+  gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(depthProg.program);
+  gl.uniformMatrix4fv(depthProg.u.uLightVP, false, lightVP);
+  const draw = (mesh, model) => { gl.uniformMatrix4fv(depthProg.u.uModel, false, model); gl.bindVertexArray(mesh.vao); gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0); };
+  for (const o of S.objects) if (o.occluder) draw(MESHES[o.mesh], o.model);
+  for (const p of S.pyramids) draw(MESHES.pyramid, p.model);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+}
+
+// Star points: a flat list of [x, y, z, size, brightness, whiteness]
+let pointList = [];
+const addPoint = (p, size, bright, white = 0) => pointList.push(p[0], p[1], p[2], size, bright, white);
+
+function drawPoints(pixelScale) {
+  gl.useProgram(pointProg.program);
+  gl.uniformMatrix4fv(pointProg.u.uViewProj, false, viewProj);
+  gl.uniform1f(pointProg.u.uPixelScale, pixelScale);
+  gl.uniform3fv(pointProg.u.uGold, PALETTE.star);
+  gl.uniform3fv(pointProg.u.uWhite, PALETTE.starWhite);
+  gl.bindVertexArray(dynamicVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, dynamicBuffer);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(pointList));
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+  gl.drawArrays(gl.POINTS, 0, pointList.length / 6);
+}
+
+function drawLines(vertices, color) {
+  if (!vertices.length) return;
+  gl.useProgram(lineProg.program);
+  gl.uniformMatrix4fv(lineProg.u.uViewProj, false, viewProj);
+  gl.uniform4fv(lineProg.u.uColor, color);
+  gl.bindVertexArray(dynamicVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, dynamicBuffer);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(vertices.flat()));
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+  gl.disableVertexAttribArray(1);
+  gl.drawArrays(gl.LINES, 0, vertices.length);
+  gl.enableVertexAttribArray(1);
+}
+
+function constellationLines(cons) { return cons.edges.flatMap(([a, b]) => [cons.verts[a], cons.verts[b]]); }
+
+function render() {
+  updateCamera();
+  const sunPos = sunWorld();
+  const intensity = S.sunI;
+
+  // 1. shadow map from the sun's point of view
+  const lightVP = multiply(perspective(Math.PI * 0.62, 1, 0.5, 50), lookAt(sunPos, [0, 1, -2]));
+  if (intensity > 0.01) drawShadowMap(lightVP);
+
+  // 2. the scene
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  const sky = skyColor();
+  gl.clearColor(sky[0], sky[1], sky[2], 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.disable(gl.BLEND);
+  gl.depthMask(true);
+
+  gl.useProgram(lit.program);
+  gl.uniformMatrix4fv(lit.u.uView, false, view);
+  gl.uniformMatrix4fv(lit.u.uProjection, false, projection);
+  gl.uniformMatrix4fv(lit.u.uLightVP, false, lightVP);
+  gl.uniform3fv(lit.u.uSunPos, sunPos);
+  gl.uniform3fv(lit.u.uSunColor, [intensity, intensity * 0.93, intensity * 0.82]);
+  gl.uniform3fv(lit.u.uAmbient, mixColor(PALETTE.ambientNight, PALETTE.ambientDay, Math.max(0, 1 - S.nightT) * smoothstep(-1, 2, S.sun.y)));
+  gl.uniform3fv(lit.u.uEye, eye);
+  gl.uniform3fv(lit.u.uSky, mixColor(sky, [1, 1, 1], 0.08));
+  gl.uniform1f(lit.u.uTime, S.time);
+  gl.uniform1i(lit.u.uTexture, 0);
+  gl.uniform1i(lit.u.uShadowMap, 1);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, shadowTexture);
+
+  setMaterial(S.spec.groundTex === "stone" ? TEXTURES.stone : TEXTURES.sand, S.spec.groundTex === "stone" ? PALETTE.stone : PALETTE.sand);
+  drawMesh(S.groundMesh, translate(0, 0, 0));
+  if (S.water) { setMaterial(TEXTURES.sand, PALETTE.water, [0, 0, 0], [1, 1], 2); drawMesh(S.water.mesh, translate(0, 0, 0)); }
+  gl.uniform3fv(lit.u.uReflColor, [0, 0, 0]);
+  for (const o of S.objects) {
+    setMaterial(TEXTURES[o.tex], PALETTE.stone, [0, 0, 0], o.texScale || [1, 1]);
+    drawMesh(MESHES[o.mesh], o.model);
+  }
+  for (const p of S.pyramids) {
+    const charging = !p.open && p.progress > 0;
+    const shake = charging ? translate((Math.random() - 0.5) * 0.03, 0, (Math.random() - 0.5) * 0.03) : translate(0, 0, 0);
+    const tint = p.locked ? PALETTE.sand.map(v => v * 0.55) : PALETTE.sand;
+    const pond = Math.min(1, p.reflShare * 1.6) * S.sunI;            // 0 when the pond is not lighting this pyramid
+    gl.uniform3fv(lit.u.uReflPos, p.reflHit || [0, 0, 0]);
+    gl.uniform3fv(lit.u.uReflColor, [0.8 * pond, 0.95 * pond, 1.2 * pond]);
+    setMaterial(TEXTURES.sand, tint, pyramidGlow(p).map((v, i) => v + [0.25, 0.4, 0.6][i] * pond), [1, 1], 0, p.open ? p.h * 0.72 : 1e9);
+    drawMesh(MESHES.pyramid, multiply(shake, p.model));
+  }
+  gl.uniform3fv(lit.u.uReflColor, [0, 0, 0]);
+  if (S.state !== "night" || S.sun.y > -1) {
+    setMaterial(TEXTURES.sun, PALETTE.sunTint, [0, 0, 0], [1, 1], 1);
+    drawMesh(MESHES.sphere, multiply(translate(...sunPos), scale(0.55, 0.55, 0.55)));
+  }
+
+  // 3. glowing things are added on top (additive blending, no depth writes)
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE);
+  gl.depthMask(false);
+
+  const pixelScale = canvas.height / (2 * Math.tan(FOV / 2));
+  pointList = [];
+  if (S.sun.y > -1 && S.nightT < 1) addPoint(sunPos, 3.2, 0.55 * (1 - S.nightT) * (1 - 0.6 * S.cover), 0.3);   // sun glow
+  for (const b of flock.boids) {
+    if (b.mode === "lost") { addPoint(b.pos, 0.3, Math.max(0, b.fade) * 0.8); continue; }
+    const tw = (0.8 + 0.2 * Math.sin(S.time * 5 + b.twinkle)) * (0.35 + 0.65 * b.energy);
+    if (b.mode === "settled") addPoint(b.pos, 0.34 + 0.08 * tw + (S.won ? 0.12 : 0), 1.0, 0.7);
+    else addPoint(b.pos, b.mode === "wander" ? 0.25 : 0.3, tw, b.mode === "night" ? 0.5 : 0.15);
+  }
+  // constellations restored in earlier levels shine at the sides of the sky at night
+  if (!S.spec.finale && S.nightT > 0.3) {
+    for (const key of S.restored) {
+      if (key === S.spec.constellation.shape) continue;
+      const c = buildSlots({ shape: key, center: SKY_POS[key], scale: [1.1, 0.9] }, 14);
+      c.slots.forEach(p => addPoint(p, 0.22, 0.8 * S.nightT, 0.6));
+    }
+  }
+  if (S.finale) for (const s of bgStars) addPoint([s[0], s[1], s[2]], s[3], Math.min(1, S.winT / 3) * (0.5 + 0.5 * Math.sin(S.time * 2 + s[4])), 0.6);
+  for (const b of S.beams) { addPoint(b[0], 1.0, 0.9, 1); addPoint(b[1], 0.6, 0.9, 1); }   // beam start (on the pond) and end (on the pyramid)
+  if (pointList.length) drawPoints(pixelScale);
+
+  // constellation lines appear as stars settle, and fully on a win
+  const progress = Math.min(1, flock.count("settled") / Math.max(1, S.total * WIN_FRACTION));
+  if (S.state === "night" || S.state === "result") drawLines(constellationLines(S.cons), [0.25 * progress, 0.2 * progress, 0.1 * progress, 1]);
+  if (S.beams.length) drawLines(S.beams.flatMap(b => b), [0.55, 0.75, 1.0, 1]);   // the sun's reflection travelling from the water to a pyramid
+
+  gl.depthMask(true);
+  gl.disable(gl.BLEND);
+  gl.bindVertexArray(null);
+}
+
+// HUD
+function updateHud() {
+  const spec = S.spec;
+  const left = Math.max(0, Math.ceil(DAY_TIMES[S.level] - S.dayClock));
+  $("levelLabel").textContent = `Level ${S.level + 1} of ${LEVELS.length}: ${spec.name}` + (S.state === "day" ? `   \u2600 ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "");
+  $("hintLabel").textContent = S.state === "day" ? spec.hint : "";
+
+  let status = "";
+  if (S.state === "day") {
+    const charging = S.pyramids.find(p => !p.open && p.progress > 0);
+    const locked = S.pyramids.find(p => p.locked);
+    if (charging) status = `The seal is breaking... ${Math.round(charging.progress / sealTime() * 100)}%`;
+    else if (spec.driftingStars && flock.boids.some(b => b.mode === "wander")) status = "The stars are drifting up. Bring the sun close to collect them";
+    else if (spec.finale) status = "Bring the sun close to each wandering flock";
+    else if (S.cover > 0.5) status = "Clouds are swallowing the light. Hold the sun still to burn them away";
+    else if (locked && S.pyramids.every(p => p.open || p.locked)) status = "Open the pyramids in order: I, then II";
+    else if (S.pyramids.every(p => p.open)) status = "All stars freed. Press N for night";
+    else status = "Drag the sun. Light the pyramid for 2 seconds";
+  } else if (S.state === "night") status = "Night falls... the stars find their places";
+  else if (S.state === "result") status = S.won ? S.cons.name : "";
+  $("statusLabel").textContent = status;
+
+  const freed = flock.boids.filter(b => b.mode !== "wander").length, settled = flock.count("settled");
+  $("starLabel").innerHTML = S.state === "day" || S.state === "title"
+    ? `Stars freed: ${freed} / ${S.total}`
+    : `In the sky: ${settled} / ${S.total}`;
+
+  for (const p of S.pyramids) {
+    if (!p.badge) continue;
+    const s = project([p.pos[0], p.h + 0.5, p.pos[2]]);
+    p.badge.style.left = s.u * 100 + "vw"; p.badge.style.top = (1 - s.v) * 100 + "vh";
+    p.badge.style.opacity = p.open || S.state !== "day" ? 0 : 1;
+  }
+}
+
+// Main loop
+loadLevel(0);   // the first level is drawn behind the start screen
+let last = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);          // schedule the next frame first so one error cannot stop the game
+  const dt = Math.min(0.033, (now - last) / 1000);
+  last = now;
+  updateCamera();                        // update() projects points to the screen, so the camera comes first
+  update(dt);
+  render();
+  updateHud();
+}
+requestAnimationFrame(frame);
+
+window.__game = { S, flock, loadLevel, openPyramid, beginNight, lightBlocked, reflectionPoint, sunWorld };   // handy in the browser console for testing
+})();
